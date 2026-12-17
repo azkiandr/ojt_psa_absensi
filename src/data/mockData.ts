@@ -5,7 +5,7 @@ export const INITIAL_KEJURUAN: Kejuruan[] = [
   {
     id: 'kj-1',
     name: 'Pembuatan Sistem Informasi Pariwisata Berbasis Website',
-    code: 'ST-04',
+    code: 'SIP',
     category: 'Teknologi Informasi dan Pariwisata',
     color: '#2563eb', // blue
     description: 'Pembuatan sistem informasi pariwisata berbasis website.',
@@ -14,7 +14,7 @@ export const INITIAL_KEJURUAN: Kejuruan[] = [
   {
     id: 'kj-2',
     name: 'Pengembangan Web dengan Node.js dan React',
-    code: 'WEB-04',
+    code: 'WEB',
     category: 'Teknologi Informasi',
     color: '#8b5cf6', // purple
     description: 'Pengembangan aplikasi web menggunakan Node.js dan React.',
@@ -23,7 +23,7 @@ export const INITIAL_KEJURUAN: Kejuruan[] = [
   {
     id: 'kj-3',
     name: 'Smart Creative',
-    code: 'SC-04',
+    code: 'SCR',
     category: 'Smart Creative',
     color: '#059669', // emerald
     description: 'Program gabungan Generative AI, konten visual, dan pemasaran media sosial.',
@@ -37,7 +37,7 @@ export const INITIAL_KEJURUAN: Kejuruan[] = [
   {
     id: 'kj-6',
     name: 'Pemasangan Sistem Integrasi Bangunan Cerdas',
-    code: 'SB-04',
+    code: 'SBC',
     category: 'Teknologi Bangunan Cerdas',
     color: '#0891b2',
     description: 'Pemasangan sistem integrasi bangunan cerdas.',
@@ -292,7 +292,13 @@ export const INITIAL_SETTINGS: AttendanceSettings = {
   absentPointPenaltyPerDay: 1,
   endTime: '17:00',
   allowCheckoutStart: '16:00',
+  // Batas maksimal izin/sakit per bulan (default 3 hari) untuk peringatan otomatis.
+  maxLeaveDaysPerMonth: 3,
   workDays: [1, 2, 3, 4, 5], // Mon-Fri
+  enabledWorkModes: ['WFO', 'WFH', 'WFA'],
+  signatureUrl: '',
+  stampUrl: '',
+  specialDays: [],
   officeLocation: {
     lat: -6.921045982595817,
     lng: 107.67498836568335,

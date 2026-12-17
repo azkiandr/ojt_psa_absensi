@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { PageHeader } from '../PageHeader';
+import { Avatar } from '../Avatar';
 import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 import { Mission, MissionDifficulty, MissionSubmission } from '../../types';
 import {
@@ -25,6 +26,8 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { getTodayDateString } from '../../utils/dateUtils';
+import { promptCancelApprovalReason } from '../../utils/cancelApproval';
+import { api } from '../../services/api';
 import { getMentorKejuruanIds } from '../../utils/mentorKejuruan';
 import { getKejuruanFilterOptions, matchesKejuruanFilter } from '../../utils/kejuruanCodes';
 
@@ -113,6 +116,9 @@ export const MissionManagementView: React.FC = () => {
   const [formCategory, setFormCategory] = useState('');
   const [formDueDate, setFormDueDate] = useState('');
   const [formSubmissionGuide, setFormSubmissionGuide] = useState('');
+  const [formAutoCertificate, setFormAutoCertificate] = useState(false);
+  const [formCertificateTitle, setFormCertificateTitle] = useState('');
+  const [formCertificateReleaseDate, setFormCertificateReleaseDate] = useState('');
   const [formKejuruanId, setFormKejuruanId] = useState(
     isMentor ? mentorKejuruanIds[0] || kejuruanList[0]?.id : kejuruanList[0]?.id
   );
@@ -226,6 +232,9 @@ export const MissionManagementView: React.FC = () => {
     setFormCategory('');
     setFormDueDate('');
     setFormSubmissionGuide('Sertakan tautan repositori GitHub / Figma / Google Drive beserta catatan ringkasan pengerjaan.');
+    setFormAutoCertificate(false);
+    setFormCertificateTitle('');
+    setFormCertificateReleaseDate('');
     const targetId = isMentor ? mentorKejuruanIds[0] || kejuruanList[0]?.id : kejuruanList[0]?.id;
     const targetProgram = kejuruanList.find(program => program.id === targetId);
     setFormKejuruanId(targetId);
@@ -243,6 +252,9 @@ export const MissionManagementView: React.FC = () => {
     setFormCategory(m.category || '');
     setFormDueDate(m.dueDate);
     setFormSubmissionGuide(m.submissionGuide || '');
+    setFormAutoCertificate(Boolean(m.autoCertificate));
+    setFormCertificateTitle(m.certificateTitle || '');
+    setFormCertificateReleaseDate(m.certificateReleaseDate || '');
     setFormKejuruanId(m.kejuruanId);
     setFormKejuruanName(m.kejuruanName);
     setIsModalOpen(true);
@@ -281,6 +293,9 @@ export const MissionManagementView: React.FC = () => {
         category: formCategory || 'Tugas Praktik',
         dueDate: formDueDate || '2026-10-31',
         submissionGuide: formSubmissionGuide,
+        autoCertificate: formAutoCertificate,
+        certificateTitle: formCertificateTitle,
+        certificateReleaseDate: formCertificateReleaseDate,
         kejuruanId: assignedKj.id,
         kejuruanName: assignedKj.subPrograms?.includes(formKejuruanName) ? formKejuruanName : assignedKj.name
       });
@@ -295,6 +310,9 @@ export const MissionManagementView: React.FC = () => {
           category: formCategory || 'Tugas Praktik',
           dueDate: formDueDate || '2026-10-31',
           submissionGuide: formSubmissionGuide,
+          autoCertificate: formAutoCertificate,
+          certificateTitle: formCertificateTitle,
+          certificateReleaseDate: formCertificateReleaseDate,
           kejuruanId: assignedKj.id,
           kejuruanName: assignedKj.subPrograms?.includes(formKejuruanName) ? formKejuruanName : assignedKj.name,
           mentorId: currentUser.id,
@@ -409,6 +427,18 @@ export const MissionManagementView: React.FC = () => {
       showToast(error instanceof Error ? `Gagal menyimpan review: ${error.message}` : 'Gagal menyimpan review ke database.');
     } finally {
       setIsReviewSaving(false);
+    }
+  };
+
+  const handleCancelApproval = async (submission: MissionSubmission) => {
+    const reason = promptCancelApprovalReason(`tugas ${submission.traineeName || 'peserta'}`);
+    if (!reason) return;
+    try {
+      const result = await api.cancelMissionApproval(submission.id, reason);
+      showToast(result.message);
+      await refreshMissions();
+    } catch (error) {
+      showToast(error instanceof Error ? `Gagal membatalkan persetujuan: ${error.message}` : 'Gagal membatalkan persetujuan tugas.');
     }
   };
 
@@ -678,6 +708,12 @@ export const MissionManagementView: React.FC = () => {
                     <h3 className="font-semibold text-sm text-[#123B59] line-clamp-2 leading-snug">
                       {mission.title}
                     </h3>
+                    {mission.autoCertificate && (
+                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                        <Award className="w-2.5 h-2.5" />
+                        <span>Sertifikat otomatis</span>
+                      </span>
+                    )}
 
                     {/* Mission Description */}
                     <p
@@ -876,6 +912,7 @@ export const MissionManagementView: React.FC = () => {
                     const isPending = sub.status === 'pending';
                     const isApproved = sub.status === 'approved';
                     const isRejected = sub.status === 'rejected';
+                    const isCancelled = sub.status === 'cancelled';
 
                     return (
                       <tr
@@ -884,10 +921,10 @@ export const MissionManagementView: React.FC = () => {
                       >
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2.5">
-                            <img
+                            <Avatar
                               src={sub.traineeAvatar}
-                              alt={sub.traineeName}
-                              className="w-8 h-8 rounded-full object-cover border border-[#E4EAF0]"
+                              name={sub.traineeName}
+                              className="w-8 h-8 rounded-full object-cover border border-[#E4EAF0] text-[11px]"
                             />
                             <div>
                               <div className="font-semibold text-[#123B59]">
@@ -956,15 +993,31 @@ export const MissionManagementView: React.FC = () => {
                               <span>Perlu Revisi</span>
                             </span>
                           )}
+                          {isCancelled && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Dibatalkan</span>
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => handleOpenReviewModal(sub)}
-                            className="px-3 py-1.5 rounded-lg border border-[#E4EAF0] bg-white hover:bg-[#EAF2F8] hover:border-[#4C83B5] text-xs font-semibold text-[#123B59] transition cursor-pointer"
-                          >
-                            {isPending ? 'Beri Penilaian & Poin' : 'Ubah Penilaian'}
-                          </button>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              onClick={() => handleOpenReviewModal(sub)}
+                              className="px-3 py-1.5 rounded-lg border border-[#E4EAF0] bg-white hover:bg-[#EAF2F8] hover:border-[#4C83B5] text-xs font-semibold text-[#123B59] transition cursor-pointer"
+                            >
+                              {isPending ? 'Beri Penilaian & Poin' : 'Ubah Penilaian'}
+                            </button>
+                            {isAdmin && (isApproved || isRejected) && (
+                              <button
+                                onClick={() => void handleCancelApproval(sub)}
+                                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                              >
+                                Batalkan Persetujuan
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1133,6 +1186,56 @@ export const MissionManagementView: React.FC = () => {
                 />
               </div>
 
+              <div className="rounded-xl border border-[#C8DCEB] bg-[#EEF6FB] p-3 space-y-2.5">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formAutoCertificate}
+                    onChange={e => setFormAutoCertificate(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[#123B59]"
+                  />
+                  <span>
+                    <span className="block text-xs font-bold text-[#123B59]">
+                      Terbitkan sertifikat apresiasi otomatis
+                    </span>
+                    <span className="block text-[10px] text-[#6F7F8D]">
+                      Saat peserta menyelesaikan misi ini, sertifikat langsung dibuat dan tersimpan di akun peserta.
+                    </span>
+                  </span>
+                </label>
+
+                {formAutoCertificate && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#123B59] mb-1">
+                        Judul Sertifikat (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: Sertifikat Apresiasi Misi Backend API"
+                        value={formCertificateTitle}
+                        onChange={e => setFormCertificateTitle(e.target.value)}
+                        className="w-full text-xs p-2 rounded-lg border border-[#A9C7DE] bg-white text-[#123B59] outline-none focus:ring-1 focus:ring-[#4C83B5]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#123B59] mb-1">
+                        Jadwal Rilis Sertifikat
+                      </label>
+                      <input
+                        type="date"
+                        value={formCertificateReleaseDate}
+                        onChange={e => setFormCertificateReleaseDate(e.target.value)}
+                        className="w-full text-xs p-2 rounded-lg border border-[#A9C7DE] bg-white text-[#123B59] outline-none focus:ring-1 focus:ring-[#4C83B5]"
+                      />
+                      <p className="mt-1 text-[10px] text-[#6F7F8D]">
+                        Kosongkan agar sertifikat bisa diunduh langsung setelah misi disetujui.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               </div>
               <div className="sticky bottom-0 flex shrink-0 items-center justify-end gap-2 border-t border-[#E4EAF0] bg-white px-4 sm:px-5 py-3">
                 <button
@@ -1260,10 +1363,10 @@ export const MissionManagementView: React.FC = () => {
             <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain touch-pan-y p-5 space-y-4" style={{ WebkitOverflowScrolling: 'touch' }}>
               {/* Trainee Details */}
               <div className="flex items-center gap-3 p-3 rounded-xl bg-[#F4F6F8] border border-[#E4EAF0]">
-                <img
+                <Avatar
                   src={selectedSubmissionForReview.traineeAvatar}
-                  alt={selectedSubmissionForReview.traineeName}
-                  className="w-10 h-10 rounded-full object-cover border border-[#E4EAF0]"
+                  name={selectedSubmissionForReview.traineeName}
+                  className="w-10 h-10 rounded-full object-cover border border-[#E4EAF0] text-sm"
                 />
                 <div>
                   <div className="font-semibold text-xs text-[#123B59]">

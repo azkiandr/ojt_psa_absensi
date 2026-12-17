@@ -205,7 +205,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .page-enter {
-  animation: page-enter 220ms ease-out both;
+  animation: page-enter 220ms ease-out;
 }
 
 @keyframes page-enter {

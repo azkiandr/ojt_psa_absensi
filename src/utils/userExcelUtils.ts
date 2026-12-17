@@ -1,4 +1,5 @@
 import { User, Kejuruan, Role } from '../types';
+import { displayEmail } from './userProfile';
 
 export { generate8DigitLoginCode, generateDefaultPassword } from './randomCredentials';
 
@@ -32,17 +33,18 @@ export async function exportUsersToExcel(
 
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([
-    ['Nama Lengkap', 'NIM / Kode Login (8 Digit)', 'Sandi (8 Digit)', 'Program Kejuruan', 'Role'],
+    ['Nama Lengkap', 'NIM / Kode Login (8 Digit)', 'Sandi (8 Digit)', 'Program Kejuruan', 'Role', 'Email'],
     ...targetUsers.map(user => [
       user.name,
       user.loginCode || user.nim || '',
       // Password tidak dikirim oleh API karena hanya hash yang tersimpan.
       user.password || '',
       user.kejuruanName || '',
-      user.role
+      user.role,
+      displayEmail(user.email)
     ])
   ]);
-  ws['!cols'] = [{ wch: 28 }, { wch: 28 }, { wch: 20 }, { wch: 30 }, { wch: 16 }];
+  ws['!cols'] = [{ wch: 28 }, { wch: 28 }, { wch: 20 }, { wch: 30 }, { wch: 16 }, { wch: 32 }];
   for (let row = 2; row <= targetUsers.length + 1; row++) {
     const cell = ws[`B${row}`];
     if (cell) cell.z = '@';
@@ -293,9 +295,7 @@ export async function parseUsersFromExcelFile(
           phone: '',
           status: 'active',
           joinedDate: new Date().toISOString().split('T')[0],
-          avatar: `https://images.unsplash.com/photo-${
-            finalRole === 'mentor' ? '1534528741775-53994a69daeb' : '1535713875002-d1d0cf377fde'
-          }?w=150&auto=format&fit=crop&q=80`
+          avatar: ''
         });
       }
     }

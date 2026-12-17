@@ -12,8 +12,16 @@
   },
   "crons": [
     {
+      "path": "/api/cron/checkout-reminder",
+      "schedule": "0 10 * * *"
+    },
+    {
       "path": "/api/cron/auto-checkout",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/auto-alpha",
+      "schedule": "10 12 * * *"
     },
     {
       "path": "/api/cron/complete-batches",
@@ -22,6 +30,14 @@
     {
       "path": "/api/cron/complete-missions",
       "schedule": "5 17 * * *"
+    },
+    {
+      "path": "/api/cron/certificate-notifications",
+      "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/cron/schedule-notifications",
+      "schedule": "30 0 * * *"
     }
   ],
   "rewrites": [

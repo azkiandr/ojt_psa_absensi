@@ -33,6 +33,13 @@ export const normalizeLatePointPenaltyPerMinute = (value: unknown): number => {
   return Math.min(Math.round(parsed), 500);
 };
 
+export const isLateCheckIn = (limitTime?: string | null, checkInTime?: string | null): boolean => {
+  const limitSeconds = toSeconds(limitTime);
+  const checkInSeconds = toSeconds(checkInTime);
+  if (limitSeconds == null || checkInSeconds == null) return false;
+  return checkInSeconds > limitSeconds;
+};
+
 /**
  * Peserta yang check-in setelah batas toleransi kehilangan poin Hall of Fame
  * sebanyak menit keterlambatan x tarif yang diatur admin (default 1 poin/menit).
@@ -59,8 +66,12 @@ export const computeLatePenalty = (
 
 // ---------------------------------------------------------------------------
 // Pengurangan poin untuk peserta yang tidak absen pada hari kerja.
-// Mulai dihitung sejak 1 Oktober 2026 (atau tanggal gabung peserta, mana yang
-// lebih akhir). Hari dengan check-in atau izin/sakit yang disetujui dikecualikan.
+// Mulai dihitung sejak 1 Oktober 2026 (atau tanggal mulai presensi peserta —
+// attendanceStartDate, fallback tanggal gabung — mana yang lebih akhir).
+// Hanya hari yang sudah selesai yang dihitung: hari berjalan dikecualikan
+// karena peserta masih bisa check-in hari ini, selaras dengan auto-alpha yang
+// hanya membuat record alpha untuk hari lampau. Hari dengan check-in atau
+// izin/sakit yang disetujui dikecualikan.
 // ---------------------------------------------------------------------------
 export const ABSENT_PENALTY_START_DATE = '2026-10-01';
 
@@ -81,6 +92,7 @@ export const countAbsentWorkDays = (input: {
   startDate: string;
   endDate: string;
   exemptDates: Iterable<string>;
+  specialDayDates?: Iterable<string>;
 }): number => {
   const start = Date.parse(`${input.startDate}T00:00:00Z`);
   const end = Date.parse(`${input.endDate}T00:00:00Z`);
@@ -94,11 +106,15 @@ export const countAbsentWorkDays = (input: {
   const exempt = input.exemptDates instanceof Set
     ? input.exemptDates
     : new Set(Array.from(input.exemptDates || []));
+  const specialDays = input.specialDayDates instanceof Set
+    ? input.specialDayDates
+    : new Set(Array.from(input.specialDayDates || []));
 
   let count = 0;
   for (let timestamp = start; timestamp <= end && count < 2000; timestamp += 86_400_000) {
     const date = new Date(timestamp).toISOString().slice(0, 10);
     if (!allowedDays.has(new Date(timestamp).getUTCDay())) continue;
+    if (specialDays.has(date)) continue;
     if (exempt.has(date)) continue;
     count++;
   }
@@ -110,20 +126,27 @@ export const computeAbsentPenalty = (input: {
   absentPointPenaltyPerDay: number;
   today: string;
   joinedDate?: string | null;
+  attendanceStartDate?: string | null;
   attendedOrLeaveDates: Iterable<string>;
+  specialDayDates?: Iterable<string>;
 }): { absentDays: number; absentPenaltyPoints: number } => {
   const today = normalizeDateOnly(input.today);
-  const joinedDate = normalizeDateOnly(input.joinedDate);
+  // Tanggal mulai presensi didahulukan (selaras auto-alpha), fallback tanggal gabung.
+  const effectiveStartDate = normalizeDateOnly(input.attendanceStartDate) || normalizeDateOnly(input.joinedDate);
   if (!today) return { absentDays: 0, absentPenaltyPoints: 0 };
 
-  const startDate = joinedDate && joinedDate > ABSENT_PENALTY_START_DATE
-    ? joinedDate
+  const startDate = effectiveStartDate && effectiveStartDate > ABSENT_PENALTY_START_DATE
+    ? effectiveStartDate
     : ABSENT_PENALTY_START_DATE;
+  // Hari berjalan dikecualikan: peserta masih bisa check-in hari ini, dan
+  // status alpha memang hanya dibuat untuk hari yang sudah lewat.
+  const endDate = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const absentDays = countAbsentWorkDays({
     workDays: input.workDays,
     startDate,
-    endDate: today,
+    endDate,
     exemptDates: input.attendedOrLeaveDates,
+    specialDayDates: input.specialDayDates,
   });
   const rate = normalizeAbsentPointPenaltyPerDay(input.absentPointPenaltyPerDay);
   return { absentDays, absentPenaltyPoints: absentDays * rate };

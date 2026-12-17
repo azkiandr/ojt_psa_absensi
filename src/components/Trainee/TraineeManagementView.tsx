@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PageHeader } from '../PageHeader';
+import { Avatar } from '../Avatar';
 import {
   Users,
   UserPlus,
@@ -22,10 +23,14 @@ import {
   Trash2,
   ShieldCheck,
   UserCheck,
-  Loader2
+  Loader2,
+  UserRound,
+  Power
 } from 'lucide-react';
 import { User, Role } from '../../types';
 import { Pagination } from '../Pagination';
+import { TraineeProfileModal } from './TraineeProfileModal';
+import { MentorProfileModal } from '../Mentor/MentorProfileModal';
 import {
   exportUsersToExcel,
   downloadUserImportTemplate,
@@ -33,6 +38,8 @@ import {
   generate8DigitLoginCode,
   generateDefaultPassword
 } from '../../utils/userExcelUtils';
+import { suggestKejuruanCode, kejuruanShortCode } from '../../utils/kejuruanCodes';
+import { displayEmail } from '../../utils/userProfile';
 
 export const TraineeManagementView: React.FC = () => {
   const {
@@ -45,11 +52,15 @@ export const TraineeManagementView: React.FC = () => {
     deleteTraineesByIds,
     addKejuruan,
     importUsers,
-    regenerateUserCredentials
+    regenerateUserCredentials,
+    setUserAttendanceAccess,
+    setActiveTab
   } = useApp();
 
   const [activeRoleFilter, setActiveRoleFilter] = useState<'all' | 'trainee' | 'mentor'>('all');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'all' | 'completed'>('active');
   const [selectedKejuruan, setSelectedKejuruan] = useState<string>('all');
+  const [showUnassignedOnly, setShowUnassignedOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(7);
@@ -64,6 +75,8 @@ export const TraineeManagementView: React.FC = () => {
   const [isProcessingClear, setIsProcessingClear] = useState<boolean>(false);
   const [selectedTraineeIds, setSelectedTraineeIds] = useState<string[]>([]);
   const [isProcessingSelectedDelete, setIsProcessingSelectedDelete] = useState(false);
+  const [selectedTraineeProfile, setSelectedTraineeProfile] = useState<User | null>(null);
+  const [selectedMentorProfile, setSelectedMentorProfile] = useState<User | null>(null);
 
   // Copied feedback
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -82,6 +95,8 @@ export const TraineeManagementView: React.FC = () => {
   const [newUserKejuruanName, setNewUserKejuruanName] = useState(kejuruanList[0]?.name || '');
   const [newUserRole, setNewUserRole] = useState<'trainee' | 'mentor'>('trainee');
   const [newUserPassword, setNewUserPassword] = useState(generateDefaultPassword());
+  const [newUserJoinedDate, setNewUserJoinedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [newUserAttendanceStartDate, setNewUserAttendanceStartDate] = useState(new Date().toISOString().split('T')[0]);
 
   // New Kejuruan Form State
   const [newKjName, setNewKjName] = useState('');
@@ -99,6 +114,10 @@ export const TraineeManagementView: React.FC = () => {
 
   const trainees = useMemo(() => users.filter(u => u.role === 'trainee'), [users]);
   const mentors = useMemo(() => users.filter(u => u.role === 'mentor'), [users]);
+  const unassignedTraineeCount = useMemo(
+    () => trainees.filter(trainee => !trainee.batchId).length,
+    [trainees]
+  );
   const normalizeKejuruanName = (name?: string) => name?.trim().toLocaleLowerCase('id-ID') || '';
 
   const userKejuruanOptions = useMemo(() => {
@@ -119,6 +138,16 @@ export const TraineeManagementView: React.FC = () => {
 
   const filteredUsers = useMemo(() => {
     return users.filter(u => {
+      // Status filter: default hanya akun aktif.
+      const isCompleted = u.enrollmentStatus === 'graduated' ||
+        u.enrollmentStatus === 'withdrawn' ||
+        u.status === 'inactive';
+      if (statusFilter === 'active' && isCompleted) {
+        return false;
+      }
+      if (statusFilter === 'completed' && !isCompleted) {
+        return false;
+      }
       // Role filter
       if (activeRoleFilter !== 'all' && u.role !== activeRoleFilter) {
         return false;
@@ -129,17 +158,22 @@ export const TraineeManagementView: React.FC = () => {
       if (selectedKejuruan !== 'all' && userProgram !== selectedKejuruan) {
         return false;
       }
+      // Only trainees without an assigned batch
+      if (showUnassignedOnly && (u.role !== 'trainee' || u.batchId)) {
+        return false;
+      }
       // Search
       const q = searchQuery.toLowerCase();
       const matchSearch =
         u.name.toLowerCase().includes(q) ||
         u.nim.toLowerCase().includes(q) ||
         (u.loginCode && u.loginCode.includes(q)) ||
-        (u.kejuruanName || '').toLowerCase().includes(q);
+        (u.kejuruanName || '').toLowerCase().includes(q) ||
+        (u.batchName || '').toLowerCase().includes(q);
 
       return matchSearch;
     });
-  }, [users, kejuruanList, activeRoleFilter, selectedKejuruan, searchQuery]);
+  }, [users, kejuruanList, activeRoleFilter, statusFilter, selectedKejuruan, showUnassignedOnly, searchQuery]);
 
   const totalItems = filteredUsers.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -152,7 +186,7 @@ export const TraineeManagementView: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [activeRoleFilter, selectedKejuruan, searchQuery, pageSize]);
+  }, [activeRoleFilter, statusFilter, selectedKejuruan, showUnassignedOnly, searchQuery, pageSize]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -186,6 +220,9 @@ export const TraineeManagementView: React.FC = () => {
     setNewUserName('');
     setNewUserKejuruanId(kejuruanList[0]?.id || '');
     setNewUserKejuruanName(kejuruanList[0]?.name || '');
+    const today = new Date().toISOString().split('T')[0];
+    setNewUserJoinedDate(today);
+    setNewUserAttendanceStartDate(today);
     setIsAddUserModalOpen(true);
   };
 
@@ -217,8 +254,9 @@ export const TraineeManagementView: React.FC = () => {
       loginCode: newUserNim,
       password: newUserPassword,
       status: 'active',
-      joinedDate: new Date().toISOString().split('T')[0],
-      avatar: `https://images.unsplash.com/photo-${newUserRole === 'mentor' ? '1534528741775-53994a69daeb' : '1535713875002-d1d0cf377fde'}?w=150`
+      joinedDate: newUserJoinedDate,
+      attendanceStartDate: newUserAttendanceStartDate || newUserJoinedDate,
+      avatar: ''
     });
 
     if (res.success) {
@@ -231,18 +269,23 @@ export const TraineeManagementView: React.FC = () => {
 
   const handleCreateKejuruan = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newKjName.trim() || !newKjCode.trim()) return;
+    const kjCode = newKjCode.trim().toUpperCase();
+    if (!newKjName.trim() || !kjCode) return;
+    if (!/^[A-Z]{3}$/.test(kjCode)) {
+      showToast('Kode jurusan harus tepat 3 huruf (contoh: WEB, OPM, KVS, SBC, AIG).');
+      return;
+    }
 
     addKejuruan({
       name: newKjName,
-      code: newKjCode.toUpperCase(),
+      code: kjCode,
       category: 'Teknologi',
       color: '#2563eb',
       mentorName: newKjMentorName || 'Instruktur Kejuruan',
       description: newKjDesc || 'Program kejuruan vokasi industri terapan.'
     });
 
-    showToast(`Kejuruan ${newKjName} (${newKjCode}) berhasil ditambahkan!`);
+    showToast(`Kejuruan ${newKjName} (${kjCode}) berhasil ditambahkan!`);
     setIsAddKjModalOpen(false);
     setNewKjName('');
     setNewKjCode('');
@@ -537,6 +580,27 @@ export const TraineeManagementView: React.FC = () => {
       {/* Filter and Search Bar */}
       <div className="surface p-4 rounded-2xl border border-[#E4EAF0] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="flex items-center gap-1 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] p-1">
+            {([
+              { id: 'active', label: 'Aktif' },
+              { id: 'all', label: 'Semua' },
+              { id: 'completed', label: 'Selesai' }
+            ] as const).map(option => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setStatusFilter(option.id)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  statusFilter === option.id
+                    ? 'bg-[#123B59] text-white shadow-xs'
+                    : 'text-[#6F7F8D] hover:text-[#123B59]'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
           <span className="text-xs font-bold text-[#123B59]">Filter Kejuruan:</span>
           <select
             value={selectedKejuruan}
@@ -550,6 +614,20 @@ export const TraineeManagementView: React.FC = () => {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => setShowUnassignedOnly(previous => !previous)}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+              showUnassignedOnly
+                ? 'border-amber-300 bg-amber-100 text-amber-800'
+                : 'border-[#E4EAF0] bg-[#F8FAFB] text-[#6F7F8D] hover:text-[#123B59]'
+            }`}
+            title="Tampilkan hanya peserta yang belum memiliki batch"
+          >
+            <AlertCircle className="h-3.5 w-3.5" />
+            <span>Belum ada batch ({unassignedTraineeCount})</span>
+          </button>
         </div>
 
         <div className="relative w-full sm:w-72">
@@ -572,10 +650,13 @@ export const TraineeManagementView: React.FC = () => {
               <tr className="bg-[#F8FAFB] border-b border-[#E4EAF0] text-[#6F7F8D] text-[10px] font-bold tracking-wide uppercase">
                 <th className="py-3 px-2 w-10 text-center"></th>
                 <th className="py-3 px-3.5 w-10 text-center">No</th>
+                <th className="py-3 px-3 w-20 text-center">No. Absen</th>
                 <th className="py-3 px-3 min-w-[200px]">Nama Pengguna</th>
                 <th className="py-3 px-3 w-28">Peran (Role)</th>
                 <th className="py-3 px-3 w-36">NIM / Kode Login</th>
+                <th className="py-3 px-3 min-w-[180px]">Email</th>
                 <th className="py-3 px-3 min-w-[150px]">Kejuruan</th>
+                <th className="py-3 px-3 min-w-[130px]">Batch</th>
                 <th className="py-3 px-3 min-w-[130px] bg-[#F4F6F8]">
                   Sandi 8 Digit
                 </th>
@@ -585,7 +666,7 @@ export const TraineeManagementView: React.FC = () => {
             <tbody className="divide-y divide-[#E4EAF0]">
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-[#6F7F8D] italic">
+                  <td colSpan={11} className="py-8 text-center text-[#6F7F8D] italic">
                     Tidak ada data akun yang cocok dengan filter pencarian.
                   </td>
                 </tr>
@@ -594,6 +675,7 @@ export const TraineeManagementView: React.FC = () => {
                   const isPasswordVisible = !!visiblePasswords[user.id];
                   const isCodeCopied = copiedId === user.id && copiedType === 'code';
                   const isPassCopied = copiedId === user.id && copiedType === 'pass';
+                  const attendanceOn = user.attendanceEnabled !== false;
 
                   return (
                     <tr key={user.id} className="hover:bg-[#F8FAFB]/60 transition">
@@ -612,23 +694,61 @@ export const TraineeManagementView: React.FC = () => {
                         {startIndex + idx + 1}
                       </td>
 
+                      {/* Nomor urut absen otomatis (per batch untuk peserta) */}
+                      <td className="py-3 px-3 text-center">
+                        <span className="inline-block min-w-[2.5rem] rounded-lg border border-[#DCE4EA] bg-[#F4F6F8] px-2 py-1 text-[11px] font-bold tabular-nums text-[#123B59]">
+                          {user.noAbsen || '—'}
+                        </span>
+                      </td>
+
                       {/* User Info */}
                       <td className="py-3 px-3">
-                        <div className="flex items-center gap-2.5">
-                          <img
-                            src={user.avatar}
-                            alt={user.name}
-                            className="w-8 h-8 rounded-xl object-cover border border-[#E4EAF0] shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <div className="font-bold text-[#123B59] truncate">
-                              {user.name}
-                            </div>
-                            <div className="text-[10px] text-[#6F7F8D] truncate">
-                              Bergabung {user.joinedDate}
+                        {user.role === 'admin' ? (
+                          <div className="flex items-center gap-2.5">
+                            <Avatar
+                              src={user.avatar}
+                              name={user.name}
+                              className="w-8 h-8 rounded-xl object-cover border border-[#E4EAF0] shrink-0 text-[11px]"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#123B59] truncate">
+                                {user.name}
+                              </div>
+                              <div className="text-[10px] text-[#6F7F8D] truncate">
+                                Bergabung {user.joinedDate}
+                              </div>
                             </div>
                           </div>
-                        </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              user.role === 'mentor'
+                                ? setSelectedMentorProfile(user)
+                                : setSelectedTraineeProfile(user)
+                            }
+                            className="flex items-center gap-2.5 text-left group cursor-pointer"
+                            title={
+                              user.role === 'mentor'
+                                ? 'Klik untuk melihat profil lengkap instruktur'
+                                : 'Klik untuk melihat profil lengkap & semua data peserta'
+                            }
+                          >
+                            <Avatar
+                              src={user.avatar}
+                              name={user.name}
+                              className="w-8 h-8 rounded-xl object-cover border border-[#E4EAF0] shrink-0 group-hover:border-[#4C83B5] transition text-[11px]"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#123B59] truncate group-hover:text-[#28618F] group-hover:underline">
+                                {user.name}
+                              </div>
+                              <div className="text-[10px] text-[#6F7F8D] truncate">
+                                Bergabung {user.joinedDate} · <span className="text-[#4C83B5] font-semibold">Lihat Profil</span>
+                              </div>
+                            </div>
+                          </button>
+                        )}
                       </td>
 
                       {/* Role */}
@@ -658,9 +778,52 @@ export const TraineeManagementView: React.FC = () => {
                         </div>
                       </td>
 
+                      {/* Email */}
+                      <td className="py-3 px-3 text-[11px] text-[#123B59]">
+                        <span className={displayEmail(user.email) === 'Belum diisi' ? 'text-[#B45309] font-semibold' : ''} title={displayEmail(user.email)}>
+                          {displayEmail(user.email)}
+                        </span>
+                      </td>
+
                       {/* Kejuruan */}
                       <td className="py-3 px-3 text-[#123B59] font-medium truncate max-w-[180px]">
-                        {user.kejuruanName || '-'}
+                        {user.role === 'mentor' ? (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMentorProfile(user)}
+                            className="max-w-full truncate text-left text-[#28618F] hover:underline cursor-pointer"
+                            title={`Lihat profil instruktur ${user.name}`}
+                          >
+                            {user.kejuruanName || '-'}
+                          </button>
+                        ) : (
+                          user.kejuruanName || '-'
+                        )}
+                      </td>
+
+                      {/* Batch */}
+                      <td className="py-3 px-3">
+                        {user.role === 'trainee' ? (
+                          user.batchName ? (
+                            <span
+                              className="inline-flex max-w-[140px] truncate rounded-full bg-[#EAF2F8] px-2 py-0.5 text-[10px] font-bold text-[#28618F]"
+                              title={`Batch ${user.batchName}${user.enrollmentStatus ? ` · ${user.enrollmentStatus}` : ''}`}
+                            >
+                              {user.batchName}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('batch')}
+                              className="inline-flex cursor-pointer rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 transition hover:bg-amber-100 hover:underline"
+                              title="Buka halaman Kelola Batch untuk menempatkan peserta"
+                            >
+                              Belum ditetapkan
+                            </button>
+                          )
+                        ) : (
+                          <span className="text-[#6F7F8D]">-</span>
+                        )}
                       </td>
 
                       {/* Password */}
@@ -697,6 +860,24 @@ export const TraineeManagementView: React.FC = () => {
                       {/* Actions */}
                       <td className="py-3 px-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          {user.role !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                user.role === 'mentor'
+                                  ? setSelectedMentorProfile(user)
+                                  : setSelectedTraineeProfile(user)
+                              }
+                              className="p-1.5 rounded-lg hover:bg-[#EAF2F8] text-[#4C83B5] hover:text-[#123B59] cursor-pointer transition"
+                              title={
+                                user.role === 'mentor'
+                                  ? 'Lihat profil lengkap & riwayat instruktur'
+                                  : 'Lihat profil lengkap & riwayat peserta'
+                              }
+                            >
+                              <UserRound className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleRegenerateCredentialsForUser(user.id, user.name)}
@@ -705,6 +886,25 @@ export const TraineeManagementView: React.FC = () => {
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
                           </button>
+                          {user.role === 'trainee' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await setUserAttendanceAccess(user.id, !attendanceOn);
+                                showToast(res.message);
+                              }}
+                              className={`p-1.5 rounded-lg cursor-pointer transition ${
+                                attendanceOn
+                                  ? 'hover:bg-[#FCF3F6] text-[#4C83B5] hover:text-[#B84469]'
+                                  : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                              }`}
+                              title={attendanceOn
+                                ? 'Nonaktifkan sesi presensi peserta ini'
+                                : 'Aktifkan kembali sesi presensi peserta ini'}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {user.role !== 'admin' && (
                             <button
                               type="button"
@@ -803,7 +1003,7 @@ export const TraineeManagementView: React.FC = () => {
                 >
                   {kejuruanList.map(k => (
                     <option key={k.id} value={k.id}>
-                      {k.code} - {k.name}
+                      {kejuruanShortCode(k.name, k.code)} - {k.name}
                     </option>
                   ))}
                 </select>
@@ -818,6 +1018,31 @@ export const TraineeManagementView: React.FC = () => {
                     ))}
                   </select>
                 ) : null}
+              </div>
+
+              {/* Tanggal mulai absen & tanggal bergabung */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#123B59] font-bold mb-1">Tanggal Bergabung</label>
+                  <input
+                    type="date"
+                    value={newUserJoinedDate}
+                    onChange={e => setNewUserJoinedDate(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#123B59] font-bold mb-1">Tanggal Mulai Absen</label>
+                  <input
+                    type="date"
+                    value={newUserAttendanceStartDate}
+                    onChange={e => setNewUserAttendanceStartDate(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] font-semibold"
+                  />
+                  <p className="mt-1 text-[10px] text-[#6F7F8D]">
+                    Alpha otomatis dihitung mulai tanggal ini. Kosongkan untuk mengikuti tanggal bergabung.
+                  </p>
+                </div>
               </div>
 
               {/* 8-Digit Login Code & Password generation box */}
@@ -1173,7 +1398,12 @@ export const TraineeManagementView: React.FC = () => {
                   type="text"
                   required
                   value={newKjName}
-                  onChange={e => setNewKjName(e.target.value)}
+                  onChange={e => {
+                    const name = e.target.value;
+                    setNewKjName(name);
+                    // Saran kode 3 huruf bila admin belum mengetik kode sendiri.
+                    if (!newKjCode.trim()) setNewKjCode(suggestKejuruanCode(name));
+                  }}
                   placeholder="Contoh: Digital Marketing & Content Creator"
                   className="w-full p-2.5 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] font-semibold"
                 />
@@ -1181,14 +1411,16 @@ export const TraineeManagementView: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[#123B59] font-bold mb-1">Kode Kelas</label>
+                  <label className="block text-[#123B59] font-bold mb-1">Kode Jurusan (3 huruf)</label>
                   <input
                     type="text"
                     required
+                    maxLength={3}
                     value={newKjCode}
-                    onChange={e => setNewKjCode(e.target.value)}
-                    placeholder="DM-01"
-                    className="w-full p-2.5 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] font-bold"
+                    onChange={e => setNewKjCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))}
+                    placeholder="WEB"
+                    title="Tepat 3 huruf A-Z. Saran otomatis mengikuti nama jurusan."
+                    className="w-full p-2.5 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] text-[#123B59] font-bold uppercase tracking-widest"
                   />
                 </div>
                 <div>
@@ -1417,6 +1649,20 @@ export const TraineeManagementView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <TraineeProfileModal
+        trainee={selectedTraineeProfile}
+        onClose={() => setSelectedTraineeProfile(null)}
+      />
+
+      <MentorProfileModal
+        mentor={selectedMentorProfile}
+        onClose={() => setSelectedMentorProfile(null)}
+        onOpenTrainee={trainee => {
+          setSelectedMentorProfile(null);
+          setSelectedTraineeProfile(trainee);
+        }}
+      />
     </div>
   );
 };

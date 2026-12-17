@@ -40,25 +40,19 @@ export async function completeExpiredBatchEnrollments(pool: Pool, date: string):
   enrollments: number;
   batches: number;
 }> {
-  const [baselineRows] = await pool.query<any[]>(
-    "SELECT start_date FROM batches WHERE code = 'BATCH-5' LIMIT 1"
-  );
-  if (!baselineRows[0]?.start_date) {
-    throw new Error('Batch 5 tidak ditemukan; batas awal auto-selesai tidak dapat ditentukan.');
-  }
-  const baselineDate = String(baselineRows[0].start_date).slice(0, 10);
-
   const [enrollmentResult] = await pool.query<any>(
     `UPDATE batch_enrollments be
      JOIN batches b ON b.id = be.batch_id
      JOIN users u ON u.id = be.user_id
      SET be.status = 'graduated',
+         be.attendance_enabled = 0,
          be.end_date = COALESCE(be.end_date, b.end_date)
      WHERE u.role = 'trainee'
        AND be.status = 'active'
-       AND b.start_date >= ?
+       AND b.status <> 'keluar'
+       AND b.end_date IS NOT NULL
        AND b.end_date < ?`,
-    [baselineDate, date]
+    [date]
   );
 
   const [statusColumns] = await pool.query<any[]>(
@@ -80,8 +74,10 @@ export async function completeExpiredBatchEnrollments(pool: Pool, date: string):
   const [batchResult] = await pool.query<any>(
     `UPDATE batches
      SET status = ?
-     WHERE start_date >= ? AND end_date < ? AND status <> ?`,
-    [completedStatus, baselineDate, date, completedStatus]
+     WHERE end_date IS NOT NULL
+       AND end_date < ?
+       AND status NOT IN (?, 'keluar')`,
+    [completedStatus, date, completedStatus]
   );
 
   return {

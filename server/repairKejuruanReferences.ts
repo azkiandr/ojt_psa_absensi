@@ -39,10 +39,10 @@ async function main() {
 
     const [programRows] = await connection.query<any[]>(
       `SELECT id, name, code FROM kejuruan
-       WHERE UPPER(code) = 'SC-04' AND LOWER(TRIM(name)) = 'smart creative'`
+       WHERE UPPER(code) = 'SCR' AND LOWER(TRIM(name)) = 'smart creative'`
     );
     if (programRows.length !== 1) {
-      throw new Error(`Dibutuhkan tepat satu program Smart Creative berkode SC-04; ditemukan ${programRows.length}.`);
+      throw new Error(`Dibutuhkan tepat satu program Smart Creative berkode SCR; ditemukan ${programRows.length}.`);
     }
 
     const canonicalId = String(programRows[0].id);

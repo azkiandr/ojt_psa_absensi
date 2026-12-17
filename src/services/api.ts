@@ -1,8 +1,11 @@
 ﻿import {
   User, Kejuruan, AttendanceRecord, LeaveRequest, AttendanceSettings,
-  Mission, MissionSubmission, DailyReport, MentorDailyReport, TraineeHallOfFameEntry, MentorHallOfFameEntry,
-  RewardItem, RewardRedemption, RewardPointBalance
+  Mission, MissionSubmission, DailyReport, MentorDailyReport, ActivitySchedule,
+  TraineeHallOfFameEntry, MentorHallOfFameEntry, RewardItem, RewardRedemption, RewardPointBalance,
+  InternshipCertificate, Batch, AttendanceRevisionRequest, TraineeReportCard, InboxNotification
 } from '../types';
+import type { CertificateSettings } from '../utils/certificateLayout';
+import { compressImageFile } from '../utils/imageCompression';
 
 function resolveApiBaseUrl(): string {
   const raw = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
@@ -20,6 +23,13 @@ function resolveApiBaseUrl(): string {
 }
 
 const API_BASE_URL = resolveApiBaseUrl();
+
+/** Ubah path lampiran internal (mis. `/api/leaves/attachments/...`) menjadi URL siap pakai. */
+export function resolveAssetUrl(url?: string | null): string {
+  if (!url) return '';
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+}
 
 export interface LoginResponse {
   success: boolean;
@@ -43,6 +53,15 @@ export interface HealthResponse {
   error?: string;
 }
 
+export interface ServerTimeResponse {
+  success: boolean;
+  date: string;
+  time: string;
+  epochMs: number;
+  iso: string;
+  timezone: string;
+}
+
 export interface AppDataSnapshot {
   kejuruanList: Kejuruan[];
   attendanceRecords: AttendanceRecord[];
@@ -51,6 +70,21 @@ export interface AppDataSnapshot {
   missions: Mission[];
   missionSubmissions: MissionSubmission[];
   dailyReports: DailyReport[];
+  schedules: ActivitySchedule[];
+}
+
+export type RankingCriterion =
+  | 'attendance'
+  | 'mission_points'
+  | 'completed_missions'
+  | 'late_penalty'
+  | 'absent_penalty'
+  | 'hall_of_fame';
+
+export interface RankingSettings {
+  criteria: RankingCriterion[];
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export const api = {
@@ -114,7 +148,12 @@ export const api = {
       const errorMsg = data?.error
         ? `${data?.message || `HTTP ${response.status}: Terjadi kesalahan server`} (${data.error})`
         : data?.message || `HTTP ${response.status}: Terjadi kesalahan server`;
-      throw new Error(errorMsg);
+      const error = new Error(errorMsg) as Error & { status?: number; data?: any; existingRequest?: any; code?: string };
+      error.status = response.status;
+      error.data = data;
+      if (data?.existingRequest) error.existingRequest = data.existingRequest;
+      if (data?.code) error.code = data.code;
+      throw error;
     }
 
     return data as T;
@@ -225,6 +264,26 @@ export const api = {
     });
   },
 
+  async createSchedule(schedule: Omit<ActivitySchedule, 'id' | 'createdBy' | 'createdByName' | 'createdAt' | 'updatedAt'>): Promise<{ success: boolean; message: string; schedule: ActivitySchedule }> {
+    return this.request<{ success: boolean; message: string; schedule: ActivitySchedule }>('/api/app-data/schedules', {
+      method: 'POST',
+      body: JSON.stringify(schedule),
+    });
+  },
+
+  async updateSchedule(id: string, updates: Partial<Omit<ActivitySchedule, 'id' | 'createdBy' | 'createdByName' | 'createdAt'>>): Promise<{ success: boolean; message: string; schedule: ActivitySchedule }> {
+    return this.request<{ success: boolean; message: string; schedule: ActivitySchedule }>(`/api/app-data/schedules/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteSchedule(id: string): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>(`/api/app-data/schedules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
   async saveAttendanceSettings(settings: AttendanceSettings): Promise<{ success: boolean; message: string }> {
     return this.request<{ success: boolean; message: string }>('/api/app-data/settings', {
       method: 'PUT',
@@ -232,10 +291,38 @@ export const api = {
     });
   },
 
+  async getRankingSettings(): Promise<{ success: boolean; settings: RankingSettings }> {
+    return this.request<{ success: boolean; settings: RankingSettings }>('/api/ranking-settings');
+  },
+
+  async saveRankingSettings(criteria: RankingCriterion[]): Promise<{ success: boolean; message?: string; settings: RankingSettings }> {
+    return this.request<{ success: boolean; message?: string; settings: RankingSettings }>('/api/ranking-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ criteria }),
+    });
+  },
+
+  async getServerTime(): Promise<ServerTimeResponse> {
+    return this.request<ServerTimeResponse>('/api/server-time', {
+      cache: 'no-store',
+    });
+  },
+
   async saveAttendanceRecord(record: AttendanceRecord): Promise<{ success: boolean; message: string; duplicate?: boolean; attendanceRecord: AttendanceRecord }> {
     return this.request<{ success: boolean; message: string; duplicate?: boolean; attendanceRecord: AttendanceRecord }>('/api/app-data/attendance', {
       method: 'PUT',
       body: JSON.stringify(record),
+    });
+  },
+
+  async getAttendanceAudits(attendanceId: string): Promise<{ success: boolean; audits: any[]; message?: string }> {
+    return this.request<{ success: boolean; audits: any[]; message?: string }>(`/api/app-data/attendance/${encodeURIComponent(attendanceId)}/audits`);
+  },
+
+  async cancelAttendanceApproval(id: string, reason: string): Promise<{ success: boolean; message: string; attendanceRecord?: AttendanceRecord }> {
+    return this.request<{ success: boolean; message: string; attendanceRecord?: AttendanceRecord }>(`/api/app-data/attendance/${encodeURIComponent(id)}/cancel-approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
     });
   },
 
@@ -272,6 +359,60 @@ export const api = {
     });
   },
 
+  // Batch management (Admin only)
+  async getBatches(): Promise<{ success: boolean; batches: Batch[]; message?: string }> {
+    return this.request<{ success: boolean; batches: Batch[]; message?: string }>('/api/batches');
+  },
+
+  async createBatch(payload: {
+    code: string;
+    name: string;
+    startDate: string;
+    endDate: string;
+    status: string;
+  }): Promise<{ success: boolean; message: string; batch?: Batch }> {
+    return this.request<{ success: boolean; message: string; batch?: Batch }>('/api/batches', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateBatch(id: string, payload: Partial<{
+    code: string;
+    name: string;
+    startDate: string;
+    endDate: string;
+    status: string;
+  }>): Promise<{ success: boolean; message: string; batch?: Batch }> {
+    return this.request<{ success: boolean; message: string; batch?: Batch }>(`/api/batches/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteBatch(id: string): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>(`/api/batches/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async enrollTraineesInBatch(batchId: string, userIds: string[]): Promise<{ success: boolean; count: number; message: string }> {
+    return this.request<{ success: boolean; count: number; message: string }>(
+      `/api/batches/${encodeURIComponent(batchId)}/enrollments`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ userIds }),
+      }
+    );
+  },
+
+  async removeTraineeFromBatch(batchId: string, userId: string): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>(
+      `/api/batches/${encodeURIComponent(batchId)}/enrollments/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
   // Update user
   async updateUser(id: string, updates: Partial<User>): Promise<{ success: boolean; message: string }> {
     return this.request<{ success: boolean; message: string }>(`/api/users/${id}`, {
@@ -280,10 +421,91 @@ export const api = {
     });
   },
 
+  async setUserAttendanceAccess(id: string, enabled: boolean): Promise<{ success: boolean; enabled: boolean; message: string }> {
+    return this.request<{ success: boolean; enabled: boolean; message: string }>(
+      `/api/users/${encodeURIComponent(id)}/attendance-access`,
+      { method: 'PATCH', body: JSON.stringify({ enabled }) }
+    );
+  },
+
+  async finalizeBatch(id: string): Promise<{ success: boolean; message: string; reports: number; certificates: number }> {
+    return this.request<{ success: boolean; message: string; reports: number; certificates: number }>(
+      `/api/batches/${encodeURIComponent(id)}/finalize`,
+      { method: 'POST' }
+    );
+  },
+
+  async getAttendanceRevisions(filters: { status?: string; batchId?: string } = {}): Promise<{
+    success: boolean;
+    requests: AttendanceRevisionRequest[];
+  }> {
+    const params = new URLSearchParams();
+    if (filters.status) params.set('status', filters.status);
+    if (filters.batchId) params.set('batchId', filters.batchId);
+    return this.request(`/api/attendance-revisions${params.toString() ? `?${params.toString()}` : ''}`);
+  },
+
+  async createAttendanceRevision(payload: {
+    attendanceDate: string;
+    requestedStatus: string;
+    reason: string;
+  }): Promise<{ success: boolean; message: string; request: AttendanceRevisionRequest }> {
+    return this.request('/api/attendance-revisions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async reviewAttendanceRevision(
+    id: string,
+    status: 'approved' | 'rejected',
+    notes: string
+  ): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/attendance-revisions/${encodeURIComponent(id)}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, notes }),
+    });
+  },
+
+  async cancelAttendanceRevisionApproval(id: string, reason: string): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/attendance-revisions/${encodeURIComponent(id)}/cancel-approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async cancelMissionApproval(id: string, reason: string): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/missions/submissions/${encodeURIComponent(id)}/cancel-approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async getReportCards(filters: { batchId?: string; traineeId?: string } = {}): Promise<{
+    success: boolean;
+    reportCards: TraineeReportCard[];
+  }> {
+    const params = new URLSearchParams();
+    if (filters.batchId) params.set('batchId', filters.batchId);
+    if (filters.traineeId) params.set('traineeId', filters.traineeId);
+    return this.request(`/api/report-cards${params.toString() ? `?${params.toString()}` : ''}`);
+  },
+
+  async getReportCard(id: string): Promise<{ success: boolean; reportCard: TraineeReportCard }> {
+    return this.request(`/api/report-cards/${encodeURIComponent(id)}`);
+  },
+
   async updateMyAvatar(avatar: string): Promise<{ success: boolean; message: string }> {
     return this.request<{ success: boolean; message: string }>('/api/profile/avatar', {
       method: 'PUT',
       body: JSON.stringify({ avatar }),
+    });
+  },
+
+  async updateMyProfile(payload: { email?: string; signatureUrl?: string }): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     });
   },
 
@@ -307,8 +529,23 @@ export const api = {
       body: JSON.stringify({ folder: payload.folder }),
     });
 
+    // Semua upload gambar dikompresi terpusat supaya hemat bandwidth & storage.
+    let uploadFile = payload.file;
+    try {
+      const isPng = payload.file.type === 'image/png';
+      const compressed = await compressImageFile(payload.file, {
+        mimeType: isPng ? 'image/png' : 'image/jpeg',
+        quality: 0.78,
+        maxDimension: isPng ? 900 : 1600,
+        maxBytes: isPng ? 500 * 1024 : 800 * 1024,
+      });
+      uploadFile = compressed.file;
+    } catch {
+      uploadFile = payload.file;
+    }
+
     const formData = new FormData();
-    formData.append('file', payload.file);
+    formData.append('file', uploadFile);
     formData.append('api_key', signedUpload.apiKey);
     formData.append('folder', signedUpload.folder);
     formData.append('timestamp', String(signedUpload.timestamp));
@@ -354,6 +591,50 @@ export const api = {
     });
   },
 
+  /**
+   * Unggah surat izin/sakit langsung ke sistem (disimpan sebagai LONGBLOB di TiDB),
+   * bukan tautan Google Drive. Maksimal 2,5 MB; JPG/PNG/WEBP/PDF.
+   */
+  async uploadLeaveAttachment(file: File): Promise<{
+    success: boolean;
+    url: string;
+    name: string;
+    size?: number;
+    message: string;
+  }> {
+    // Kompresi terpusat di level API: gambar surat diperkecil sebelum base64,
+    // PDF diteruskan apa adanya (tidak ada recompress PDF yang aman di browser).
+    let uploadFile = file;
+    if (file.type.startsWith('image/')) {
+      try {
+        uploadFile = (await compressImageFile(file, {
+          maxDimension: 1600,
+          quality: 0.8,
+          maxBytes: 500 * 1024,
+        })).file;
+      } catch {
+        uploadFile = file;
+      }
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Berkas surat gagal dibaca. Coba pilih ulang.'));
+      reader.readAsDataURL(uploadFile);
+    });
+
+    return this.request<{
+      success: boolean;
+      url: string;
+      name: string;
+      size?: number;
+      message: string;
+    }>('/api/leaves/attachments', {
+      method: 'POST',
+      body: JSON.stringify({ fileName: uploadFile.name, mimeType: uploadFile.type, dataBase64: dataUrl }),
+    });
+  },
+
   async getLeaveRequests(): Promise<{ success: boolean; requests: LeaveRequest[] }> {
     return this.request<{ success: boolean; requests: LeaveRequest[] }>('/api/leaves');
   },
@@ -364,8 +645,12 @@ export const api = {
     endDate: string;
     reason: string;
     attachmentUrl: string;
-  }): Promise<{ success: boolean; request: LeaveRequest; message: string }> {
-    return this.request<{ success: boolean; request: LeaveRequest; message: string }>('/api/leaves', { method: 'POST', body: JSON.stringify(data) });
+    attachmentName?: string;
+    attachmentPublicId?: string;
+    halfDay?: boolean;
+    halfDaySession?: 'pagi' | 'siang';
+  }): Promise<{ success: boolean; request: LeaveRequest; message: string; warning?: string; leaveUsage?: { maxDays: number; usedDays: number; requestedDays: number } }> {
+    return this.request<{ success: boolean; request: LeaveRequest; message: string; warning?: string; leaveUsage?: { maxDays: number; usedDays: number; requestedDays: number } }>('/api/leaves', { method: 'POST', body: JSON.stringify(data) });
   },
 
   async reviewLeaveRequest(id: string, status: 'approved' | 'rejected', reviewNotes?: string): Promise<{ success: boolean; request: LeaveRequest; message: string }> {
@@ -373,6 +658,41 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status, reviewNotes })
     });
+  },
+
+  async cancelLeaveRequest(id: string, reason?: string): Promise<{ success: boolean; request: LeaveRequest; message: string }> {
+    return this.request<{ success: boolean; request: LeaveRequest; message: string }>(`/api/leaves/${encodeURIComponent(id)}/cancel`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async cancelLeaveApproval(id: string, reason: string): Promise<{ success: boolean; request: LeaveRequest; message: string }> {
+    return this.request<{ success: boolean; request: LeaveRequest; message: string }>(`/api/leaves/${encodeURIComponent(id)}/cancel-approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async updateLeaveRequest(id: string, data: {
+    type: 'izin' | 'sakit';
+    startDate: string;
+    endDate: string;
+    reason: string;
+    attachmentUrl: string;
+    attachmentName?: string;
+    attachmentPublicId?: string;
+    halfDay?: boolean;
+    halfDaySession?: 'pagi' | 'siang';
+  }): Promise<{ success: boolean; request: LeaveRequest; message: string }> {
+    return this.request<{ success: boolean; request: LeaveRequest; message: string }>(`/api/leaves/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getLeaveRequestLogs(id: string): Promise<{ success: boolean; logs: any[] }> {
+    return this.request<{ success: boolean; logs: any[] }>(`/api/leaves/${encodeURIComponent(id)}/logs`);
   },
 
   async getMissions(): Promise<{ success: boolean; missions: Mission[] }> {
@@ -440,6 +760,133 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rewardId, requestId }),
     });
+  },
+
+  async getCertificates(filters: {
+    role?: string;
+    batchId?: string;
+    kejuruanId?: string;
+    traineeId?: string;
+  } = {}): Promise<{ success: boolean; certificates: InternshipCertificate[] }> {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value) params.set(key, String(value));
+    });
+    return this.request(`/api/rewards/certificates${params.toString() ? `?${params.toString()}` : ''}`);
+  },
+
+  async getNextCertificateNumber(issuedDate: string, userId?: string): Promise<{ success: boolean; certificateNumber: string }> {
+    const params = new URLSearchParams({ issuedDate });
+    if (userId) params.set('userId', userId);
+    return this.request(`/api/rewards/certificates/next-number?${params.toString()}`);
+  },
+
+  async issueCertificate(payload: {
+    traineeId: string;
+    title: string;
+    description?: string;
+    certificateNumber?: string;
+    portfolioUrl?: string;
+    issuedDate: string;
+    availableFrom?: string;
+    file: File;
+  }): Promise<{ success: boolean; message: string; certificate: InternshipCertificate }> {
+    // Kompresi terpusat di level API: sertifikat gambar diperkecil sebelum
+    // base64; PDF diteruskan apa adanya.
+    let uploadFile = payload.file;
+    if (payload.file.type.startsWith('image/')) {
+      try {
+        uploadFile = (await compressImageFile(payload.file, {
+          maxDimension: 1600,
+          quality: 0.8,
+          maxBytes: 800 * 1024,
+        })).file;
+      } catch {
+        uploadFile = payload.file;
+      }
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Berkas sertifikat gagal dibaca. Coba pilih ulang.'));
+      reader.readAsDataURL(uploadFile);
+    });
+
+    const extension = uploadFile.name.split('.').pop()?.toLowerCase() || '';
+    const inferredMime = uploadFile.type || ({
+      pdf: 'application/pdf',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+    } as Record<string, string>)[extension] || '';
+
+    return this.request<{ success: boolean; message: string; certificate: InternshipCertificate }>('/api/rewards/certificates', {
+      method: 'POST',
+      body: JSON.stringify({
+        traineeId: payload.traineeId,
+        title: payload.title,
+        description: payload.description || '',
+        certificateNumber: payload.certificateNumber || '',
+        portfolioUrl: payload.portfolioUrl || '',
+        issuedDate: payload.issuedDate,
+        availableFrom: payload.availableFrom || '',
+        fileName: uploadFile.name,
+        mimeType: inferredMime,
+        dataBase64: dataUrl,
+      }),
+    });
+  },
+
+  async deleteCertificate(id: string): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/rewards/certificates/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async cancelCertificateApproval(id: string, reason: string): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/rewards/certificates/${encodeURIComponent(id)}/cancel-approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async cancelRewardApproval(id: string, reason: string): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/rewards/redemptions/${encodeURIComponent(id)}/cancel-approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async getCertificateSettings(): Promise<{ success: boolean; settings: CertificateSettings }> {
+    return this.request<{ success: boolean; settings: CertificateSettings }>('/api/certificate-settings');
+  },
+
+  async saveCertificateSettings(settings: CertificateSettings): Promise<{
+    success: boolean;
+    message: string;
+    settings: CertificateSettings;
+  }> {
+    return this.request('/api/certificate-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ settings }),
+    });
+  },
+
+  async getNotifications(limit = 100): Promise<{
+    success: boolean;
+    notifications: InboxNotification[];
+    unread: number;
+  }> {
+    return this.request(`/api/notifications?limit=${limit}`);
+  },
+
+  async markNotificationRead(id: string): Promise<{ success: boolean; updated: number }> {
+    return this.request(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
+  },
+
+  async markAllNotificationsRead(): Promise<{ success: boolean; updated: number }> {
+    return this.request('/api/notifications/read-all', { method: 'PATCH' });
   },
 
   async createRewardItem(item: Omit<RewardItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<{

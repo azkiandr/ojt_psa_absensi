@@ -21,10 +21,13 @@ Wajib:
 Opsional:
 
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+- `FONNTE_TOKEN` — token API Fonnte untuk pengingat check-out via WhatsApp
 - `CLIENT_ORIGIN` hanya jika frontend dan API beda origin; beberapa origin dipisah koma
 - `VITE_API_URL` **harus kosong** jika frontend dan API satu domain Vercel. Jangan isi `http://localhost:...` di Production.
 
 Setelah mengubah env runtime, klik **Redeploy** (tanpa cache jika function masih 404).
+
+Vercel Cron memanggil `/api/cron/checkout-reminder` setiap pukul 10.00 UTC (17.00 WIB). Peserta aktif yang sudah check-in tetapi belum check-out pada hari itu menerima pengingat WhatsApp melalui Fonnte; pengingat hanya dikirim sekali per record presensi. Server Express yang berjalan terus juga menjalankan proses yang sama secara berkala setelah pukul 17.00 WIB jika `FONNTE_TOKEN` dikonfigurasi.
 
 Vercel Cron memanggil `/api/cron/auto-checkout` setiap pukul 12.00 UTC (19.00 WIB). Record hari itu yang sudah check-in tetapi belum check-out akan ditutup pada pukul 19.00 WIB. Server Express yang berjalan terus juga menjalankan proses yang sama secara berkala setelah pukul 19.00 WIB.
 
@@ -33,6 +36,15 @@ Vercel Cron memanggil `/api/cron/complete-batches` setiap pukul 17.05 UTC (00.05
 Vercel Cron juga memanggil `/api/cron/complete-missions` setiap pukul 17.05 UTC (00.05 WIB). Misi yang tenggatnya sudah terlewati otomatis ditandai selesai dan tidak lagi ditampilkan kepada peserta. Pengumpulan tetap perlu divalidasi mentor; setelah disetujui, poin misi diberikan otomatis sesuai nilai saat misi dipublikasikan.
 
 Reward Store memakai tabel `reward_items`, `reward_redemptions`, dan `point_ledger`; migrasi skema aplikasi membuat tabel tersebut serta menginisialisasi kredit misi yang sudah disetujui.
+
+## Notifikasi web push
+
+Notifikasi status izin, laporan harian, dan misi memakai Web Push (VAPID) dengan service worker `public/sw.js`, sehingga pemberitahuan tetap tampil walau aplikasi ditutup. Tambahkan env runtime berikut pada Vercel:
+
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` — buat sekali dengan `node -e "console.log(require('web-push').generateVAPIDKeys())"`
+- `VAPID_SUBJECT` — mis. `mailto:admin@pskakmal.sch.id`
+
+Gunakan pasangan key yang sama untuk environment yang berbagi database. Jika key diganti, semua langganan lama tidak berlaku dan pengguna harus mengaktifkan ulang notifikasi lewat ikon lonceng. Web push hanya berjalan pada HTTPS (atau `localhost`), dan tabel `push_subscriptions` dibuat oleh `npm run migrate:schema`.
 
 ## TiDB Cloud
 

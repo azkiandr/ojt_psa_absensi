@@ -13,20 +13,25 @@ import {
   UserRound,
 } from 'lucide-react';
 
+const AdminOverviewDashboard = lazy(() => import('./components/Dashboard/AdminOverviewDashboard').then(module => ({ default: module.AdminOverviewDashboard })));
 const AdminDashboard = lazy(() => import('./components/Dashboard/AdminDashboard').then(module => ({ default: module.AdminDashboard })));
 const MentorDashboard = lazy(() => import('./components/Dashboard/MentorDashboard').then(module => ({ default: module.MentorDashboard })));
 const TraineeDashboard = lazy(() => import('./components/Dashboard/TraineeDashboard').then(module => ({ default: module.TraineeDashboard })));
 const MonthlyRecapView = lazy(() => import('./components/Recap/MonthlyRecapView').then(module => ({ default: module.MonthlyRecapView })));
 const LeaveManagementView = lazy(() => import('./components/Leave/LeaveManagementView').then(module => ({ default: module.LeaveManagementView })));
 const TraineeManagementView = lazy(() => import('./components/Trainee/TraineeManagementView').then(module => ({ default: module.TraineeManagementView })));
+const BatchManagementView = lazy(() => import('./components/Batch/BatchManagementView').then(module => ({ default: module.BatchManagementView })));
 const SettingsView = lazy(() => import('./components/Settings/SettingsView').then(module => ({ default: module.SettingsView })));
 const ProfileView = lazy(() => import('./components/Profile/ProfileView').then(module => ({ default: module.ProfileView })));
 const MissionManagementView = lazy(() => import('./components/Missions/MissionManagementView').then(module => ({ default: module.MissionManagementView })));
-const HallOfFameView = lazy(() => import('./components/HallOfFame/HallOfFameView').then(module => ({ default: module.HallOfFameView })));
-const MentorHallOfFameView = lazy(() => import('./components/HallOfFame/MentorHallOfFameView').then(module => ({ default: module.MentorHallOfFameView })));
+const HallOfFamePage = lazy(() => import('./components/HallOfFame/HallOfFamePage').then(module => ({ default: module.HallOfFamePage })));
 const DailyReportView = lazy(() => import('./components/DailyReport/DailyReportView').then(module => ({ default: module.DailyReportView })));
 const MentorDailyReportView = lazy(() => import('./components/DailyReport/MentorDailyReportView').then(module => ({ default: module.MentorDailyReportView })));
 const RewardStoreView = lazy(() => import('./components/Rewards/RewardStoreView').then(module => ({ default: module.RewardStoreView })));
+const CertificatePortfolioView = lazy(() => import('./components/Rewards/CertificatePortfolioView').then(module => ({ default: module.CertificatePortfolioView })));
+const ScheduleView = lazy(() => import('./components/Schedule/ScheduleView').then(module => ({ default: module.ScheduleView })));
+const AttendanceRevisionView = lazy(() => import('./components/Attendance/AttendanceRevisionView').then(module => ({ default: module.AttendanceRevisionView })));
+const ReportCardView = lazy(() => import('./components/Report/ReportCardView').then(module => ({ default: module.ReportCardView })));
 
 const MainLayout: React.FC = () => {
   const { currentUser, activeTab, setActiveTab, isAuthenticated, authReady } = useApp();
@@ -65,7 +70,7 @@ const MainLayout: React.FC = () => {
     switch (activeTab) {
       case 'dashboard':
         if (currentUser.role === 'admin') {
-          return <AdminDashboard />;
+          return <AdminOverviewDashboard />;
         } else if (currentUser.role === 'mentor') {
           return <MentorDashboard />;
         } else {
@@ -82,7 +87,6 @@ const MainLayout: React.FC = () => {
         return <TraineeDashboard />;
 
       case 'misi':
-        if (currentUser.role === 'admin') return <AdminDashboard />;
         return <MissionManagementView />;
 
       case 'laporan-harian':
@@ -94,19 +98,34 @@ const MainLayout: React.FC = () => {
           : <TraineeDashboard />;
 
       case 'hall-of-fame':
-        return currentUser.role === 'admin' ? <MentorHallOfFameView /> : <HallOfFameView />;
+        return <HallOfFamePage />;
 
       case 'reward-store':
         return <RewardStoreView />;
 
+      case 'sertifikat':
+        return <CertificatePortfolioView />;
+
+      case 'jadwal':
+        return <ScheduleView />;
+
       case 'rekap':
         return <MonthlyRecapView />;
+
+      case 'revisi-presensi':
+        return <AttendanceRevisionView />;
+
+      case 'rapot':
+        return <ReportCardView />;
 
       case 'izin':
         return <LeaveManagementView />;
 
       case 'peserta':
         return <TraineeManagementView />;
+
+      case 'batch':
+        return currentUser.role === 'admin' ? <BatchManagementView /> : <AdminDashboard />;
 
       case 'pengaturan':
         return <SettingsView />;
@@ -179,7 +198,7 @@ const MainLayout: React.FC = () => {
             onClick={() =>
               setActiveTab(
                 currentUser.role === 'admin'
-                  ? 'verifikasi-mentor'
+                  ? 'dashboard'
                   : currentUser.role === 'mentor'
                   ? 'presensi'
                   : 'dashboard'

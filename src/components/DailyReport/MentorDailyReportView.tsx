@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, BookOpen, CheckCircle2, ClipboardList, LoaderCircle, Pencil, Search, Send, Trash2, X } from 'lucide-react';
+import { AlertCircle, BookOpen, CheckCircle2, ClipboardList, Link2, LoaderCircle, Pencil, Search, Send, Trash2, X, Check } from 'lucide-react';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { MentorDailyReport } from '../../types';
@@ -25,18 +25,29 @@ const formatDate = (date: string) => {
   });
 };
 
+const formatShortDate = (date: string) => {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
 export const MentorDailyReportView: React.FC = () => {
   const { currentUser } = useApp();
   const [reports, setReports] = useState<MentorDailyReport[]>([]);
   const [form, setForm] = useState<ReportForm>(emptyForm);
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [filterDate, setFilterDate] = useState('');
+  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [search, setSearch] = useState(() => urlParams.get('q') || '');
+  const [filterDate, setFilterDate] = useState(() => urlParams.get('date') || '');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingReportId, setDeletingReportId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [linkCopied, setLinkCopied] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   const loadReports = useCallback(async () => {
@@ -55,6 +66,26 @@ export const MentorDailyReportView: React.FC = () => {
   useEffect(() => {
     void loadReports();
   }, [loadReports]);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.searchParams.set('tab', 'laporan-mentor');
+    if (search) url.searchParams.set('q', search);
+    if (filterDate) url.searchParams.set('date', filterDate);
+    window.history.replaceState(null, '', url.toString());
+  }, [search, filterDate]);
+
+  const copyFilterLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      const ok = window.prompt('Salin tautan laporan ini:', window.location.href);
+      if (ok !== null) { setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); }
+    }
+  };
 
   const visibleReports = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('id-ID');
@@ -165,14 +196,14 @@ export const MentorDailyReportView: React.FC = () => {
       )}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">{notice}</div>}
 
-      <div className={`grid w-full min-w-0 items-start gap-5 ${currentUser.role === 'mentor' ? 'lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]' : 'grid-cols-1'}`}>
+      <div className="flex w-full min-w-0 flex-col gap-5">
         <section className="min-w-0 space-y-3">
           <div className="flex flex-col gap-3 rounded-2xl border border-[#E4EAF0] bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="flex items-center gap-2 font-bold text-[#123B59]"><BookOpen className="h-4 w-4" /> Laporan Mentor</h2>
               <p className="mt-1 text-xs text-[#6F7F8D]">{visibleReports.length} laporan dapat diakses oleh mentor dan admin</p>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <label className="relative">
                 <span className="sr-only">Cari laporan mentor</span>
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A9AA8]" />
@@ -182,6 +213,15 @@ export const MentorDailyReportView: React.FC = () => {
                 <span className="sr-only">Filter tanggal laporan</span>
                 <input type="date" value={filterDate} onChange={event => setFilterDate(event.target.value)} className="w-full rounded-xl border border-[#DCE4EA] px-3 py-2 text-sm text-[#123B59] outline-none focus:border-[#4C83B5]" />
               </label>
+              <button
+                type="button"
+                onClick={() => void copyFilterLink()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D6E3EE] bg-white px-3 py-2 text-xs font-semibold text-[#28618F] hover:bg-[#F4F8FB] transition cursor-pointer whitespace-nowrap"
+                title="Salin tautan hasil filter"
+              >
+                {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+                {linkCopied ? 'Tautan tersalin' : 'Salin Link'}
+              </button>
             </div>
           </div>
           {loading ? (
@@ -194,49 +234,67 @@ export const MentorDailyReportView: React.FC = () => {
               {reports.length ? 'Tidak ada laporan yang sesuai dengan pencarian.' : 'Belum ada laporan mentor.'}
             </div>
           ) : (
-            <div className="space-y-3">
-              {visibleReports.map(report => (
-                <article key={report.id} className="space-y-4 rounded-2xl border border-[#E4EAF0] bg-white p-5 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <h3 className="font-extrabold text-[#123B59]">{report.mentorName}</h3>
-                      <p className="mt-1 text-xs text-[#6F7F8D]">
-                        {formatDate(report.date)} · {report.kejuruanName || 'Mentor'}
-                        {report.mentorId === currentUser.id && <span className="ml-2 font-bold text-[#4C83B5]">Laporan saya</span>}
-                      </p>
-                    </div>
-                    {report.mentorId === currentUser.id && (
-                      <div className="flex items-center gap-2">
-                        {report.date === getTodayDateString() && <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-label="Laporan hari ini tersimpan" />}
-                        {currentUser.role === 'mentor' && (
-                          <>
-                            <button type="button" onClick={() => editReport(report)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE4EA] px-3 py-2 text-xs font-bold text-[#123B59] hover:bg-[#F4F6F8]" aria-label={`Edit laporan ${formatDate(report.date)}`}>
-                              <Pencil className="h-3.5 w-3.5" /> Edit
-                            </button>
-                            <button type="button" disabled={deletingReportId === report.id} onClick={() => void deleteReport(report)} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60" aria-label={`Hapus laporan ${formatDate(report.date)}`}>
-                              {deletingReportId === report.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                              Hapus
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {([
-                      ['Kegiatan', report.activities],
-                      ['Hasil / Capaian', report.achievements],
-                      ['Kendala', report.obstacles],
-                      ['Rencana Berikutnya', report.nextPlan],
-                    ] as const).map(([label, content]) => (
-                      <div key={label} className="rounded-xl bg-[#F7F9FB] p-3">
-                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#6F7F8D]">{label}</p>
-                        <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-[#123B59]">{content || '—'}</p>
-                      </div>
-                    ))}
-                  </div>
-                </article>
-              ))}
+            <div className="overflow-hidden rounded-2xl border border-[#E4EAF0] bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1180px] table-fixed border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-[#E4EAF0] bg-[#F4F6F8] text-[11px] font-bold uppercase tracking-wide text-[#6F7F8D]">
+                      <th scope="col" className="w-[136px] px-4 py-3">Tanggal</th>
+                      <th scope="col" className="w-[168px] px-4 py-3">Mentor</th>
+                      <th scope="col" className="w-[160px] px-4 py-3">Kejuruan</th>
+                      <th scope="col" className="px-4 py-3">Kegiatan</th>
+                      <th scope="col" className="px-4 py-3">Hasil / Capaian</th>
+                      <th scope="col" className="px-4 py-3">Kendala</th>
+                      <th scope="col" className="px-4 py-3">Rencana Berikutnya</th>
+                      <th scope="col" className="w-[124px] px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EEF1F4]">
+                    {visibleReports.map(report => {
+                      const isOwnReport = report.mentorId === currentUser.id;
+                      return (
+                        <tr key={report.id} className="align-top text-sm text-[#123B59] transition odd:bg-white even:bg-[#FBFCFD] hover:bg-[#F4F8FB]">
+                          <td className="px-4 py-4">
+                            <p className="whitespace-nowrap font-semibold">{formatShortDate(report.date)}</p>
+                            {report.date === getTodayDateString() && isOwnReport && (
+                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Hari ini
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-4">
+                            <p className="break-words font-bold">{report.mentorName}</p>
+                            {isOwnReport && <span className="mt-1 inline-block text-[11px] font-bold text-[#4C83B5]">Laporan saya</span>}
+                          </td>
+                          <td className="px-4 py-4">
+                            <p className="break-words text-sm text-[#6F7F8D]">{report.kejuruanName || 'Mentor'}</p>
+                          </td>
+                          {(['activities', 'achievements', 'obstacles', 'nextPlan'] as const).map(field => (
+                            <td key={field} className="px-4 py-4">
+                              <p className="whitespace-pre-wrap break-words text-sm leading-5">{report[field] || '—'}</p>
+                            </td>
+                          ))}
+                          <td className="px-4 py-4 text-right">
+                            {isOwnReport && currentUser.role === 'mentor' ? (
+                              <div className="flex flex-col items-end gap-2">
+                                <button type="button" onClick={() => editReport(report)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE4EA] px-3 py-2 text-xs font-bold text-[#123B59] hover:bg-[#F4F6F8]" aria-label={`Edit laporan ${formatDate(report.date)}`}>
+                                  <Pencil className="h-3.5 w-3.5" /> Edit
+                                </button>
+                                <button type="button" disabled={deletingReportId === report.id} onClick={() => void deleteReport(report)} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60" aria-label={`Hapus laporan ${formatDate(report.date)}`}>
+                                  {deletingReportId === report.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                                  Hapus
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-[#A9C7DE]">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </section>

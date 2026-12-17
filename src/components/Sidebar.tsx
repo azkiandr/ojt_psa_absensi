@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
+import { Avatar } from './Avatar';
+import { api } from '../services/api';
 import {
   LayoutDashboard,
   CalendarCheck,
@@ -19,7 +21,13 @@ import {
   Moon,
   Monitor,
   Check,
-  Gift
+  Gift,
+  CalendarDays,
+  Layers,
+  ChevronRight,
+  Award,
+  BarChart3,
+  ClipboardCheck
 } from 'lucide-react';
 import { getTodayDateString } from '../utils/dateUtils';
 import { getMentorKejuruanIds } from '../utils/mentorKejuruan';
@@ -112,6 +120,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return false;
   }).length;
 
+  const [pendingRevisionCount, setPendingRevisionCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await api.getAttendanceRevisions(
+          currentUser.role === 'trainee' ? {} : { status: 'pending' }
+        );
+        if (cancelled || !res.success) return;
+        const items = res.requests || [];
+        if (currentUser.role === 'trainee') {
+          setPendingRevisionCount(items.filter((item) => item.status === 'pending').length);
+        } else if (currentUser.role === 'mentor') {
+          setPendingRevisionCount(items.filter((item) => item.status === 'pending' && !item.requiresAdminReview).length);
+        } else {
+          setPendingRevisionCount(items.filter((item) => item.status === 'pending').length);
+        }
+      } catch {
+        // ignore badge refresh errors
+      }
+    };
+    void load();
+    const timer = window.setInterval(load, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [currentUser.role, currentUser.id, activeTab]);
+
   const roleLabel =
     currentUser.role === 'admin'
       ? 'Administrator'
@@ -122,39 +159,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = () => {
     if (currentUser.role === 'admin') {
       return [
+        { id: 'profil', label: 'Profil Saya', icon: UserRound },
+        { id: 'dashboard', label: 'Dashboard Utama', icon: LayoutDashboard },
         { id: 'verifikasi-mentor', label: 'Verifikasi Mentor', icon: CheckCircle2, badge: pendingMentorVerifications },
         { id: 'laporan-harian', label: 'Laporan Harian', icon: BookOpen, badge: pendingDailyReportsCount },
         { id: 'laporan-mentor', label: 'Laporan Mentor', icon: ClipboardList },
-        { id: 'hall-of-fame', label: 'Hall of Fame Mentor', icon: Trophy },
-        { id: 'reward-store', label: 'Reward Store', icon: Gift },
+        { id: 'jadwal', label: 'Jadwal Kegiatan', icon: CalendarDays },
+        { id: 'misi', label: 'Misi & Tugas', icon: Target, badge: pendingMissionsCount },
+        { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
+        { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
+        { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
+        { id: 'rapot', label: 'Rapot Evaluasi', icon: BarChart3 },
         { id: 'rekap', label: 'Rekapitulasi Presensi', icon: FileSpreadsheet },
+        { id: 'revisi-presensi', label: 'Revisi Presensi', icon: ClipboardCheck, badge: pendingRevisionCount },
         { id: 'peserta', label: 'Peserta & Kejuruan', icon: Users },
+        { id: 'batch', label: 'Kelola Batch', icon: Layers },
         { id: 'izin', label: 'Izin & Sakit', icon: FileText, badge: pendingLeavesCount },
-        { id: 'pengaturan', label: 'Pengaturan Sistem', icon: Sliders },
-        { id: 'profil', label: 'Profil Saya', icon: UserRound }
+        { id: 'pengaturan', label: 'Pengaturan Sistem', icon: Sliders }
       ];
     } else if (currentUser.role === 'mentor') {
       return [
+        { id: 'profil', label: 'Profil Saya', icon: UserRound },
         { id: 'presensi', label: 'Verifikasi Peserta', icon: CalendarCheck, badge: pendingTraineeVerifications },
         { id: 'laporan-harian', label: 'Laporan Harian', icon: BookOpen, badge: pendingDailyReportsCount },
         { id: 'laporan-mentor', label: 'Laporan Mentor', icon: ClipboardList },
+        { id: 'jadwal', label: 'Jadwal Kegiatan', icon: CalendarDays },
         { id: 'misi', label: 'Misi Kejuruan', icon: Target, badge: pendingMissionsCount },
-        { id: 'hall-of-fame', label: 'Hall of Fame Peserta', icon: Trophy },
-        { id: 'reward-store', label: 'Reward Store', icon: Gift },
+        { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
+        { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
+        { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
+        { id: 'rapot', label: 'Rapot Evaluasi', icon: BarChart3 },
         { id: 'rekap', label: 'Rekap Bulanan', icon: FileSpreadsheet },
-        { id: 'izin', label: 'Verifikasi Izin', icon: FileText, badge: pendingLeavesCount },
-        { id: 'profil', label: 'Profil Saya', icon: UserRound }
+        { id: 'revisi-presensi', label: 'Revisi Presensi', icon: ClipboardCheck, badge: pendingRevisionCount },
+        { id: 'izin', label: 'Verifikasi Izin', icon: FileText, badge: pendingLeavesCount }
       ];
     } else {
       return [
+        { id: 'profil', label: 'Profil Saya', icon: UserRound },
         { id: 'dashboard', label: 'Dashboard Presensi', icon: LayoutDashboard },
+        { id: 'jadwal', label: 'Jadwal Kegiatan', icon: CalendarDays },
         { id: 'laporan-harian', label: 'Laporan Harian', icon: BookOpen },
         { id: 'misi', label: 'Misi Kejuruan', icon: Target },
         { id: 'hall-of-fame', label: 'Hall of Fame', icon: Trophy },
-        { id: 'reward-store', label: 'Tukar Poin', icon: Gift },
+        { id: 'reward-store', label: 'Katalog Reward', icon: Gift },
+        { id: 'sertifikat', label: 'Sertifikat & Portofolio', icon: Award },
+        { id: 'rapot', label: 'Rapot Evaluasi', icon: BarChart3 },
         { id: 'rekap', label: 'Rekap Kehadiran', icon: FileSpreadsheet },
-        { id: 'izin', label: 'Pengajuan Izin', icon: FileText },
-        { id: 'profil', label: 'Profil Saya', icon: UserRound }
+        { id: 'revisi-presensi', label: 'Revisi Presensi', icon: ClipboardCheck, badge: pendingRevisionCount },
+        { id: 'izin', label: 'Pengajuan Izin', icon: FileText }
       ];
     }
   };
@@ -173,7 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() =>
             handleNavClick(
               currentUser.role === 'admin'
-                ? 'verifikasi-mentor'
+                ? 'dashboard'
                 : currentUser.role === 'mentor'
                 ? 'presensi'
                 : 'dashboard'
@@ -243,44 +295,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="sidebar-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto">
-      {/* User Section / Card */}
-      <section className="mt-2 rounded-2xl border border-white/10 bg-white/[.07] p-3.5">
+      {/* User Section / Card — klik nama untuk membuka profil */}
+      <button
+        type="button"
+        onClick={() => handleNavClick('profil')}
+        aria-label="Buka profil saya"
+        title="Buka profil saya"
+        className={`mt-2 w-full cursor-pointer rounded-2xl border p-3.5 text-left transition ${
+          activeTab === 'profil'
+            ? 'border-[#A9C7DE]/60 bg-white/[.12]'
+            : 'border-white/10 bg-white/[.07] hover:bg-white/[.11]'
+        }`}
+      >
         <div className="flex items-center gap-3">
-          {currentUser.avatar ? (
-            <img
-              src={currentUser.avatar}
-              alt={currentUser.name}
-              className="h-10 w-10 rounded-xl object-cover shrink-0 border border-white/20"
-            />
-          ) : (
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#4C83B5] font-bold text-white shrink-0">
-              {currentUser.name.charAt(0).toUpperCase()}
-            </div>
-          )}
+          <Avatar
+            src={currentUser.avatar}
+            name={currentUser.name}
+            className="h-10 w-10 rounded-xl object-cover shrink-0 border border-white/20"
+            textClassName="text-sm"
+          />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-bold text-white">{currentUser.name}</p>
             <p className="truncate text-xs text-white/55">
               {currentUser.kejuruanName || (currentUser.role === 'admin' ? 'Pusat Pelatihan' : 'Kejuruan Vokasi')}
             </p>
           </div>
+          <ChevronRight className="h-4 w-4 shrink-0 text-white/45" />
         </div>
 
-        <div className="mt-3 flex flex-col items-start gap-1.5 border-t border-white/10 pt-3">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
           <span className="text-[9px] font-bold tracking-[.13em] text-[#A9C7DE]">PERAN AKTIF</span>
           <span className="inline-flex whitespace-nowrap rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-white">
             {roleLabel}
           </span>
         </div>
-
-      </section>
+      </button>
 
       {/* Navigation Menu */}
       <nav className="mt-5 space-y-1.5 flex-1" aria-label="Menu dashboard">
         {navItems().map(item => {
           const isActive =
             activeTab === item.id ||
-            (currentUser.role === 'mentor' && item.id === 'presensi' && activeTab === 'dashboard') ||
-            (currentUser.role === 'admin' && item.id === 'verifikasi-mentor' && activeTab === 'dashboard');
+            (currentUser.role === 'mentor' && item.id === 'presensi' && activeTab === 'dashboard');
           const Icon = item.icon;
 
           return (

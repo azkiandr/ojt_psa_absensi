@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { DailyReport } from '../../types';
+import { DailyReport, User } from '../../types';
 import { api } from '../../services/api';
+import { TraineeProfileModal } from '../Trainee/TraineeProfileModal';
 import {
   Upload,
   CheckCircle2,
@@ -15,11 +16,13 @@ import {
   Send,
   ExternalLink,
   Pencil,
-  RefreshCw
+  RefreshCw,
+  Link2
 } from 'lucide-react';
 import { getTodayDateString, INDONESIAN_MONTHS } from '../../utils/dateUtils';
 import { getKejuruanFilterOptions, matchesKejuruanFilter } from '../../utils/kejuruanCodes';
 import { PageHeader } from '../PageHeader';
+import { isCustomAvatar } from '../Avatar';
 import { DEFAULT_PAGE_SIZE, Pagination } from '../Pagination';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -35,10 +38,10 @@ const formatTimeShort = (iso: string) => {
 };
 
 const TraineeAvatar: React.FC<{ src?: string; name: string; className: string }> = ({ src, name, className }) => {
-  const [imageFailed, setImageFailed] = useState(!src);
+  const [imageFailed, setImageFailed] = useState(!isCustomAvatar(src));
 
   useEffect(() => {
-    setImageFailed(!src);
+    setImageFailed(!isCustomAvatar(src));
   }, [src]);
 
   const initials = name
@@ -55,7 +58,7 @@ const TraineeAvatar: React.FC<{ src?: string; name: string; className: string }>
       aria-label={name}
       className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E4EAF0] bg-[#EAF2F8] font-bold text-[#28618F] ${className}`}
     >
-      {!imageFailed && src ? (
+      {!imageFailed && isCustomAvatar(src) ? (
         <img
           src={src}
           alt=""
@@ -74,6 +77,7 @@ const TraineeAvatar: React.FC<{ src?: string; name: string; className: string }>
 export const DailyReportView: React.FC = () => {
   const {
     currentUser,
+    users,
     kejuruanList,
     dailyReports,
     submitDailyReport,
@@ -88,6 +92,7 @@ export const DailyReportView: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [selectedTraineeProfile, setSelectedTraineeProfile] = useState<User | null>(null);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -207,12 +212,40 @@ export const DailyReportView: React.FC = () => {
   };
 
   // ── Mentor/Admin: Review List ─────────────────────────────────────────────
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
-  const [filterKejuruan, setFilterKejuruan] = useState('all');
-  const [filterDate, setFilterDate] = useState('');
+  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const [searchQuery, setSearchQuery] = useState(() => urlParams.get('q') || '');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>(() => {
+    const s = urlParams.get('status');
+    return s === 'pending' || s === 'approved' || s === 'rejected' ? s : 'all';
+  });
+  const [filterKejuruan, setFilterKejuruan] = useState(() => urlParams.get('kejuruan') || 'all');
+  const [filterDate, setFilterDate] = useState(() => urlParams.get('date') || '');
   const [reviewPage, setReviewPage] = useState(1);
   const [reviewPageSize, setReviewPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  useEffect(() => {
+    if (isTrainee) return;
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.searchParams.set('tab', 'laporan-harian');
+    if (searchQuery) url.searchParams.set('q', searchQuery);
+    if (filterStatus !== 'all') url.searchParams.set('status', filterStatus);
+    if (filterKejuruan !== 'all') url.searchParams.set('kejuruan', filterKejuruan);
+    if (filterDate) url.searchParams.set('date', filterDate);
+    window.history.replaceState(null, '', url.toString());
+  }, [isTrainee, searchQuery, filterStatus, filterKejuruan, filterDate]);
+
+  const copyFilterLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      const ok = window.prompt('Salin tautan laporan ini:', window.location.href);
+      if (ok !== null) { setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); }
+    }
+  };
   const [selectedReport, setSelectedReport] = useState<DailyReport | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
   const [previewReport, setPreviewReport] = useState<DailyReport | null>(null);
@@ -709,8 +742,17 @@ export const DailyReportView: React.FC = () => {
           </select>
         )}
 
-        <div className="text-[11px] text-[#6F7F8D] self-start whitespace-nowrap sm:ml-auto sm:self-center">
-          {relevantReports.length} laporan
+        <div className="flex items-center gap-2 self-start sm:ml-auto sm:self-center">
+          <span className="text-[11px] text-[#6F7F8D] whitespace-nowrap">{relevantReports.length} laporan</span>
+          <button
+            type="button"
+            onClick={() => void copyFilterLink()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6E3EE] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#28618F] hover:bg-[#F4F8FB] transition cursor-pointer whitespace-nowrap"
+            title="Salin tautan hasil filter"
+          >
+            {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+            {linkCopied ? 'Tautan tersalin' : 'Salin Link'}
+          </button>
         </div>
       </div>
 
@@ -739,17 +781,38 @@ export const DailyReportView: React.FC = () => {
                 paginatedRelevantReports.map(report => (
                   <tr key={report.id} className="hover:bg-[#F4F6F8] transition">
                     <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const found = users.find(u => u.id === report.traineeId);
+                          setSelectedTraineeProfile(
+                            found || {
+                              id: report.traineeId,
+                              name: report.traineeName,
+                              nim: report.traineeNim,
+                              role: 'trainee',
+                              kejuruanId: report.kejuruanId,
+                              kejuruanName: report.kejuruanName,
+                              avatar: report.traineeAvatar || '',
+                              phone: '',
+                              joinedDate: '',
+                              status: 'active',
+                            }
+                          );
+                        }}
+                        className="flex items-center gap-2.5 text-left group cursor-pointer"
+                        title="Klik untuk melihat profil lengkap & semua data peserta"
+                      >
                         <TraineeAvatar
                           src={report.traineeAvatar}
                           name={report.traineeName}
                           className="h-8 w-8 text-[10px]"
                         />
                         <div>
-                          <div className="font-semibold text-[#123B59]">{report.traineeName}</div>
-                          <div className="text-[10px] text-[#A9C7DE]">{report.traineeNim} · {report.kejuruanName}</div>
+                          <div className="font-semibold text-[#123B59] group-hover:text-[#28618F] group-hover:underline">{report.traineeName}</div>
+                          <div className="text-[10px] text-[#A9C7DE]">{report.traineeNim} · {report.kejuruanName} · <span className="text-[#4C83B5] font-semibold">Profil</span></div>
                         </div>
-                      </div>
+                      </button>
                     </td>
 
                     <td className="py-3 px-3">
@@ -945,6 +1008,11 @@ export const DailyReportView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <TraineeProfileModal
+        trainee={selectedTraineeProfile}
+        onClose={() => setSelectedTraineeProfile(null)}
+      />
     </div>
   );
 };

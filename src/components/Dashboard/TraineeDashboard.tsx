@@ -12,43 +12,102 @@ import {
   LogOut,
   CalendarClock,
   CircleCheck,
-  CircleX
+  CircleX,
+  Camera,
+  Bell,
+  ChevronRight,
+  Send,
+  X,
+  Loader2
 } from 'lucide-react';
+import { AttendanceRecord } from '../../types';
 import {
   getTodayDateString,
   formatIndonesianDate,
   formatShortDate,
   INDONESIAN_MONTHS,
   getCurrentTimeWIB,
-  isWeekend
+  isWeekend,
+  isWorkingDay,
+  getSpecialDay,
+  SPECIAL_DAY_LABELS
 } from '../../utils/dateUtils';
+import { buildTraineeNotifications } from '../../utils/notifications';
+import { getLeaveUsage } from '../../utils/leaveUtils';
 import { exportToPDF } from '../../utils/exportUtils';
 import { PageHeader } from '../PageHeader';
+import { DonutChart } from '../Charts/DonutChart';
+import { AttendanceCameraModal } from '../Attendance/AttendanceCameraModal';
+import { AttendancePhotoPreviewModal } from '../Attendance/AttendancePhotoPreviewModal';
+import { getVerificationMethodLabel, getVerificationStatusLabel } from '../../utils/attendanceVerification';
+
+const scheduleCategoryLabel: Record<string, string> = {
+  pelatihan: 'Pelatihan',
+  kegiatan: 'Kegiatan',
+  evaluasi: 'Evaluasi',
+  libur: 'Libur',
+  lainnya: 'Lainnya',
+};
+
+const scheduleRelativeLabel = (date: string, today: string) => {
+  const target = Date.parse(`${date}T00:00:00Z`);
+  const current = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(target) || !Number.isFinite(current)) return '';
+  const difference = Math.round((target - current) / 86_400_000);
+  if (difference === 0) return 'Hari ini';
+  if (difference === 1) return 'Besok';
+  if (difference > 1 && difference <= 7) return `${difference} hari lagi`;
+  return '';
+};
 
 export const TraineeDashboard: React.FC = () => {
   const {
     currentUser,
+    users,
+    certificateSettings,
     kejuruanList,
     attendanceRecords,
     leaveRequests,
+    dailyReports,
+    missionSubmissions,
+    schedules,
     settings,
     clockIn,
     clockOut,
     getTodayRecordForUser,
+    submitAbsenceReport,
     setActiveTab
   } = useApp();
 
   const today = getTodayDateString();
   const isHoliday = isWeekend(today);
+  const todaySpecialDay = getSpecialDay(today, settings.specialDays);
+  const isNonWorkingToday = isHoliday || !!todaySpecialDay;
   const todayRecord = getTodayRecordForUser(currentUser.id);
   const [currentYear, currentMonth] = today.split('-').map(Number);
   const monthName = INDONESIAN_MONTHS[currentMonth - 1];
 
   const [dailyNote, setDailyNote] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(getCurrentTimeWIB());
   const [isLocating, setIsLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [workMode, setWorkMode] = useState<'WFO' | 'WFH'>(todayRecord?.workMode || 'WFO');
+  const availableWorkModes = (settings.enabledWorkModes && settings.enabledWorkModes.length > 0 ? settings.enabledWorkModes : ['WFO', 'WFH', 'WFA']) as Array<'WFO' | 'WFH' | 'WFA'>;
+  const [workMode, setWorkMode] = useState<'WFO' | 'WFH' | 'WFA'>((todayRecord?.workMode as 'WFO' | 'WFH' | 'WFA') || availableWorkModes[0] || 'WFO');
+  useEffect(() => {
+    if (!availableWorkModes.includes(workMode)) {
+      setWorkMode(availableWorkModes[0] || 'WFO');
+    }
+  }, [availableWorkModes.join(','), workMode]);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [previewRecord, setPreviewRecord] = useState<AttendanceRecord | null>(null);
+  const [isAbsenceReportOpen, setIsAbsenceReportOpen] = useState(false);
+  const [absenceReason, setAbsenceReason] = useState('');
+  const [absenceReportDate, setAbsenceReportDate] = useState(today);
+  const [isSubmittingAbsenceReport, setIsSubmittingAbsenceReport] = useState(false);
+  const [isEarlyLeaveModalOpen, setIsEarlyLeaveModalOpen] = useState(false);
+  const [earlyLeaveReason, setEarlyLeaveReason] = useState('');
+  const [isSubmittingEarlyLeave, setIsSubmittingEarlyLeave] = useState(false);
 
   const isCheckedIn = !!todayRecord?.checkInTime;
   const [isCurrentlyLate, setIsCurrentlyLate] = useState(false);
@@ -61,7 +120,76 @@ export const TraineeDashboard: React.FC = () => {
 
   // User's today leave
   const todayLeave = leaveRequests.find(
-    l => l.userId === currentUser.id && l.startDate <= today && l.endDate >= today && l.status === 'approved'
+    l => l.userId === currentUser.id && String(l.startDate).slice(0, 10) <= today && String(l.endDate).slice(0, 10) >= today && l.status === 'approved'
+  );
+  const todayFullDayLeave = todayLeave && !todayLeave.halfDay ? todayLeave : undefined;
+  const todayHalfDayLeave = todayLeave?.halfDay ? todayLeave : undefined;
+  const halfDaySession: 'pagi' | 'siang' = todayHalfDayLeave?.halfDaySession === 'siang' ? 'siang' : 'pagi';
+
+  const [currentHour, currentMinute] = currentTime.split(':').map(Number);
+  const currentMinutes = (Number.isFinite(currentHour) ? currentHour : 0) * 60 + (Number.isFinite(currentMinute) ? currentMinute : 0);
+  const endMinutes = (() => {
+    const [hours, minutes] = String(settings.endTime || '17:00').split(':').map(Number);
+    return (Number.isFinite(hours) ? hours : 17) * 60 + (Number.isFinite(minutes) ? minutes : 0);
+  })();
+  const halfDayBoundaryMinutes = 12 * 60;
+  const insideHalfDayRestrictedSession = Boolean(todayHalfDayLeave) && (
+    (halfDaySession === 'pagi' && currentMinutes < halfDayBoundaryMinutes) ||
+    (halfDaySession === 'siang' && currentMinutes >= halfDayBoundaryMinutes)
+  );
+  const showCheckOutReminder = Boolean(isCheckedIn) && !todayRecord?.checkOutTime && !isNonWorkingToday &&
+    currentMinutes >= endMinutes - 15 && currentMinutes < 19 * 60;
+
+  const leaveUsage = useMemo(
+    () => getLeaveUsage(currentUser.id, leaveRequests, settings.maxLeaveDaysPerMonth, today),
+    [currentUser.id, leaveRequests, settings.maxLeaveDaysPerMonth, today]
+  );
+
+  const tomorrow = useMemo(() => {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + 1);
+    return date.toISOString().slice(0, 10);
+  }, [today]);
+
+  // Peserta hanya menerima agenda yang ditujukan untuk peserta atau semua.
+  const traineeSchedules = useMemo(
+    () => schedules.filter(schedule => (schedule.audience || 'peserta') !== 'mentor'),
+    [schedules]
+  );
+
+  const agendaReminder = useMemo(() => {
+    const sortAgenda = (items: typeof traineeSchedules) =>
+      [...items].sort((a, b) => a.startTime.localeCompare(b.startTime));
+    const todayAgenda = sortAgenda(traineeSchedules.filter(schedule =>
+      schedule.date === today && (schedule.endTime || schedule.startTime) >= currentTime
+    ));
+    if (todayAgenda.length) return { label: 'Hari ini', schedules: todayAgenda };
+    const tomorrowAgenda = sortAgenda(traineeSchedules.filter(schedule => schedule.date === tomorrow));
+    if (tomorrowAgenda.length) return { label: 'Besok', schedules: tomorrowAgenda };
+    return null;
+  }, [traineeSchedules, today, tomorrow, currentTime]);
+
+  const notifications = useMemo(
+    () => buildTraineeNotifications({
+      userId: currentUser.id,
+      leaveRequests,
+      dailyReports,
+      missionSubmissions,
+      attendanceRecords,
+      schedules: traineeSchedules,
+      settings,
+      today,
+      nowTime: currentTime,
+    }),
+    [currentUser.id, leaveRequests, dailyReports, missionSubmissions, attendanceRecords, traineeSchedules, settings, today, currentTime]
+  );
+
+  const upcomingSchedules = useMemo(
+    () => [...traineeSchedules]
+      .filter(schedule => schedule.date >= today)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
+      .slice(0, 4),
+    [traineeSchedules, today]
   );
 
   const myRecords = useMemo(() => {
@@ -103,8 +231,20 @@ export const TraineeDashboard: React.FC = () => {
     const totalRecorded = totalPresent + izin + sakit + alpha;
     const rate = totalRecorded > 0 ? Math.round((totalPresent / totalRecorded) * 100) : 100;
 
-    return { hadir, telat, izin, sakit, alpha, totalPresent, rate };
+    return { hadir, telat, izin, sakit, alpha, totalPresent, totalRecorded, rate };
   }, [myRecords, currentYear, currentMonth]);
+
+  // Segmen status kehadiran untuk diagram lingkaran (donut) bulan ini.
+  const monthlyStatusSegments = useMemo(
+    () => [
+      { label: 'Hadir', value: monthlyStats.hadir, color: '#4C83B5' },
+      { label: 'Terlambat', value: monthlyStats.telat, color: '#F59E0B' },
+      { label: 'Izin', value: monthlyStats.izin, color: '#8AB6D6' },
+      { label: 'Sakit', value: monthlyStats.sakit, color: '#8B5CF6' },
+      { label: 'Alpha', value: monthlyStats.alpha, color: '#F43F5E' },
+    ],
+    [monthlyStats]
+  );
 
   useEffect(() => {
     const updateTime = () => {
@@ -112,6 +252,7 @@ export const TraineeDashboard: React.FC = () => {
       // Bandingkan HH:MM dengan batas toleransi dari pengaturan admin (mis. 09:00)
       const currentHHMM = `${hh}:${mm}`;
       const lateLimitHHMM = String(settings.lateLimitTime || '09:00').slice(0, 5);
+      setCurrentTime(currentHHMM);
       setIsCurrentlyLate(currentHHMM > lateLimitHHMM);
       setIsCheckInClosed(currentHHMM >= '19:00');
     };
@@ -125,11 +266,7 @@ export const TraineeDashboard: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const handleAttendance = () => {
-    if (isHoliday) {
-      setLocationError('Hari Sabtu dan Minggu merupakan hari libur. Presensi hanya dilakukan Senin sampai Jumat.');
-      return;
-    }
+  const performCheckout = (reason?: string) => {
     if (!navigator.geolocation) {
       setLocationError('Browser atau perangkat ini tidak mendukung GPS.');
       return;
@@ -139,14 +276,18 @@ export const TraineeDashboard: React.FC = () => {
     navigator.geolocation.getCurrentPosition(
       async position => {
         const coordinates = { lat: position.coords.latitude, lng: position.coords.longitude };
-        const result = isCheckedIn
-          ? await clockOut(undefined, coordinates)
-          : await clockIn(dailyNote, undefined, coordinates, workMode);
+        const result = await clockOut(undefined, coordinates, reason);
         setIsLocating(false);
+        setIsSubmittingEarlyLeave(false);
+        if (result.success) {
+          setIsEarlyLeaveModalOpen(false);
+          setEarlyLeaveReason('');
+        }
         showToast(result.message);
       },
       error => {
         setIsLocating(false);
+        setIsSubmittingEarlyLeave(false);
         setLocationError(error.code === error.PERMISSION_DENIED
           ? 'Izin lokasi ditolak. Aktifkan izin lokasi untuk situs ini, lalu coba lagi.'
           : error.code === error.TIMEOUT
@@ -157,15 +298,106 @@ export const TraineeDashboard: React.FC = () => {
     );
   };
 
+  const handleAttendance = () => {
+    if (isHoliday) {
+      setLocationError('Hari Sabtu dan Minggu merupakan hari libur. Presensi hanya dilakukan Senin sampai Jumat.');
+      return;
+    }
+    const specialDay = getSpecialDay(today, settings.specialDays);
+    if (specialDay) {
+      setLocationError(`${SPECIAL_DAY_LABELS[specialDay.type]}${specialDay.name ? ` (${specialDay.name})` : ''}. Presensi tidak diperlukan pada tanggal ini.`);
+      return;
+    }
+    if (!isCheckedIn && todayFullDayLeave) {
+      setLocationError('Anda memiliki izin penuh untuk hari ini. Presensi tidak diperlukan.');
+      return;
+    }
+    if (!isCheckedIn && todayHalfDayLeave && insideHalfDayRestrictedSession) {
+      setLocationError(`Anda memiliki izin untuk sesi ${halfDaySession}. Silakan check-in pada sesi yang diizinkan.`);
+      return;
+    }
+    if (!isCheckedIn) {
+      setLocationError(null);
+      setIsCameraOpen(true);
+      return;
+    }
+    const currentTime = getCurrentTimeWIB();
+    if (currentTime < '15:00:00') {
+      setEarlyLeaveReason('');
+      setIsEarlyLeaveModalOpen(true);
+      return;
+    }
+    performCheckout();
+  };
+
+  const handleConfirmEarlyLeave = () => {
+    const reason = earlyLeaveReason.trim();
+    if (!reason) {
+      showToast('Alasan pulang lebih awal wajib diisi.');
+      return;
+    }
+    setIsSubmittingEarlyLeave(true);
+    performCheckout(reason);
+  };
+
+  const handleConfirmCheckInWithPhoto = async (payload: {
+    photoUrl: string;
+    coordinates: { lat: number; lng: number };
+    locationLabel: string;
+  }) => {
+    const result = await clockIn(
+      dailyNote,
+      payload.photoUrl,
+      payload.coordinates,
+      workMode,
+      payload.locationLabel
+    );
+    if (!result.success) {
+      throw new Error(result.message);
+    }
+    setDailyNote('');
+    showToast(result.message);
+  };
+
+  const handleSubmitAbsenceReport = async () => {
+    const reason = absenceReason.trim();
+    if (!reason) {
+      showToast('Alasan laporan wajib diisi.');
+      return;
+    }
+    setIsSubmittingAbsenceReport(true);
+    const result = await submitAbsenceReport({ userId: currentUser.id, date: absenceReportDate, reason });
+    setIsSubmittingAbsenceReport(false);
+    showToast(result.message);
+    if (result.success) {
+      setAbsenceReason('');
+      setIsAbsenceReportOpen(false);
+    }
+  };
+
   const handleDownloadMyReport = async () => {
     try {
+      // Blok "Dibuat oleh" pada laporan pribadi adalah mentor kejuruan:
+      // pakai TTD mentor bila tersedia, dengan fallback ke TTD global.
+      const mentor = myKejuruan?.mentorId
+        ? users.find(user => user.id === myKejuruan.mentorId)
+        : undefined;
+      const mentorSignerName = mentor?.name || mentorName;
+      const mentorSignerRole = 'Instruktur / Mentor Kejuruan';
       await exportToPDF({
         year: currentYear,
         month: currentMonth,
         selectedKejuruanId: currentUser.kejuruanId || 'all',
         kejuruanList,
         trainees: [currentUser],
-        records: myRecords
+        records: myRecords,
+        signerName: mentorSignerName,
+        signerRole: mentorSignerRole,
+        signedBy: mentor?.id,
+        signedByName: mentorSignerName,
+        signedByRole: mentorSignerRole,
+        signedAt: today,
+        signatureUrl: mentor?.signatureUrl || certificateSettings.signatureUrl || settings.signatureUrl || '',
       });
     } catch (error) {
       console.error('Gagal mengunduh rekap pribadi:', error);
@@ -208,9 +440,19 @@ export const TraineeDashboard: React.FC = () => {
     statusBadgeClass = 'bg-[#F4F6F8] text-[#6F7F8D]';
     buttonLabel = 'Hari Libur';
     isButtonDisabled = true;
-  } else if (todayLeave) {
+  } else if (todaySpecialDay) {
+    statusText = SPECIAL_DAY_LABELS[todaySpecialDay.type];
+    statusHelper = `${SPECIAL_DAY_LABELS[todaySpecialDay.type]}${todaySpecialDay.name ? ` (${todaySpecialDay.name})` : ''}. Anda tidak perlu melakukan presensi pada tanggal ini.`;
+    statusBadgeClass = todaySpecialDay.type === 'cuti-bersama'
+      ? 'bg-amber-50 text-amber-700'
+      : todaySpecialDay.type === 'tanpa-kegiatan'
+        ? 'bg-indigo-50 text-indigo-700'
+        : 'bg-slate-100 text-slate-600';
+    buttonLabel = SPECIAL_DAY_LABELS[todaySpecialDay.type];
+    isButtonDisabled = true;
+  } else if (todayFullDayLeave) {
     statusText = 'Izin Disetujui';
-    statusHelper = 'Pengajuan izin/sakit Anda telah disetujui untuk hari ini.';
+    statusHelper = 'Pengajuan izin/sakit Anda telah disetujui penuh untuk hari ini.';
     statusBadgeClass = 'bg-[#EEF5FA] text-[#4C83B5]';
     buttonLabel = 'Izin Disetujui';
     isButtonDisabled = true;
@@ -221,9 +463,12 @@ export const TraineeDashboard: React.FC = () => {
     buttonLabel = 'Presensi Hari Ini Selesai';
     isButtonDisabled = true;
   } else if (isCheckInClosed) {
-    statusText = 'Check-in Ditutup';
-    statusHelper = 'Batas check-in hari ini sudah berakhir pukul 19.00 WIB.';
-    statusBadgeClass = 'bg-[#F4F6F8] text-[#6F7F8D]';
+    const autoAlphaDay = !isNonWorkingToday && !todayFullDayLeave && !todayHalfDayLeave && isWorkingDay(today, settings.workDays, settings.specialDays);
+    statusText = autoAlphaDay ? 'Alpha' : 'Check-in Ditutup';
+    statusHelper = autoAlphaDay
+      ? 'Belum melakukan presensi pada hari kerja ini. Sistem menetapkan status Alpha secara otomatis setelah batas check-in berakhir. Jika ada kendala, ajukan laporan ke admin.'
+      : 'Batas check-in hari ini sudah berakhir pukul 19.00 WIB.';
+    statusBadgeClass = autoAlphaDay ? 'bg-[#FCF3F6] text-[#B84469]' : 'bg-[#F4F6F8] text-[#6F7F8D]';
     buttonLabel = 'Check-in Ditutup';
     isButtonDisabled = true;
   } else if (isCheckedIn) {
@@ -231,6 +476,14 @@ export const TraineeDashboard: React.FC = () => {
     statusHelper = `Masuk tercatat pukul ${todayRecord?.checkInTime} WIB. Jika belum check-out, sistem akan otomatis mencatatnya pukul 19.00 WIB.`;
     statusBadgeClass = 'bg-[#EAF2F8] text-[#28618F]';
     buttonLabel = 'Check-out Pulang';
+  } else if (todayHalfDayLeave) {
+    statusText = 'Izin Setengah Hari';
+    statusHelper = insideHalfDayRestrictedSession
+      ? `Anda memiliki izin untuk sesi ${halfDaySession}. Presensi tidak diperlukan pada sesi ini.`
+      : `Anda memiliki izin untuk sesi ${halfDaySession}. Anda dapat melakukan check-in pada sesi yang diizinkan.`;
+    statusBadgeClass = 'bg-[#EEF5FA] text-[#4C83B5]';
+    buttonLabel = insideHalfDayRestrictedSession ? 'Sesi Izin' : 'Check-in Sekarang';
+    isButtonDisabled = insideHalfDayRestrictedSession;
   }
 
   return (
@@ -248,11 +501,173 @@ export const TraineeDashboard: React.FC = () => {
         title={`Selamat datang, ${currentUser.name}`}
         description={isHoliday
           ? `Hari libur akhir pekan · ${formatIndonesianDate(today)}. Presensi tidak diperlukan.`
-          : formatIndonesianDate(today)}
+          : todaySpecialDay
+            ? `${SPECIAL_DAY_LABELS[todaySpecialDay.type]}${todaySpecialDay.name ? ` (${todaySpecialDay.name})` : ''} · ${formatIndonesianDate(today)}. Presensi tidak diperlukan.`
+            : formatIndonesianDate(today)}
+        showNotifications
       />
 
+      {/* Pengingat agenda khusus peserta */}
+      {agendaReminder && (
+        <div className="rounded-2xl border border-[#BFE7D2] bg-[#F0FAF4] px-5 py-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#E7F6EE] text-[#1F7A4D]">
+                <CalendarClock className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-[.12em] text-[#1F7A4D]">
+                  Pengingat Agenda Peserta · {agendaReminder.label}
+                </p>
+                <p className="mt-1 text-sm font-bold text-[#123B59]">
+                  {agendaReminder.schedules[0].title}
+                  {agendaReminder.schedules.length > 1
+                    ? ` +${agendaReminder.schedules.length - 1} agenda lainnya`
+                    : ''}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#4B6B5B]">
+                  Pukul {agendaReminder.schedules[0].startTime} WIB
+                  {agendaReminder.schedules[0].location ? ` · ${agendaReminder.schedules[0].location}` : ''}
+                  {agendaReminder.label === 'Hari ini'
+                    ? '. Hadir tepat waktu dan siapkan kebutuhan kegiatan.'
+                    : '. Siapkan diri sejak sekarang untuk kegiatan besok.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('jadwal')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#BFE7D2] bg-white px-3 py-2 text-[11px] font-bold text-[#1F7A4D] transition hover:bg-[#E7F6EE] cursor-pointer"
+            >
+              Lihat Jadwal <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Check-out reminder */}
+      {showCheckOutReminder && (
+        <div className="rounded-2xl border border-[#C8DCEB] bg-[#EEF6FB] px-5 py-4 flex items-start gap-3">
+          <Clock className="w-5 h-5 text-[#4C83B5] shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-bold text-[#123B59]">Waktunya check-out</p>
+            <p className="mt-0.5 text-xs text-[#28618F] leading-relaxed">
+              Anda sudah check-in pukul <strong>{todayRecord?.checkInTime} WIB</strong>. Jangan lupa
+              check-out sebelum pukul <strong>19.00 WIB</strong> agar presensi hari ini tercatat lengkap.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Half-day leave info */}
+      {todayHalfDayLeave && (
+        <div className="rounded-2xl border border-[#C8DCEB] bg-[#EEF6FB] px-5 py-4 flex items-start gap-3">
+          <CalendarClock className="w-5 h-5 text-[#4C83B5] shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-bold text-[#123B59]">
+              Izin setengah hari · sesi {halfDaySession}
+            </p>
+            <p className="mt-0.5 text-xs text-[#28618F] leading-relaxed">
+              {insideHalfDayRestrictedSession
+                ? `Sesi ${halfDaySession} Anda tercatat izin. Anda tetap dapat presensi pada sesi ${halfDaySession === 'pagi' ? 'siang' : 'pagi'}.`
+                : `Anda dapat melakukan check-in sekarang untuk sesi ${halfDaySession === 'pagi' ? 'siang' : 'pagi'}.`}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Monthly leave quota */}
+      <div className={`rounded-2xl border px-5 py-4 ${
+        leaveUsage.maxDays > 0 && leaveUsage.level === 'exceeded'
+          ? 'border-[#F2C6CE] bg-[#FFF1F2]'
+          : leaveUsage.maxDays > 0 && leaveUsage.level === 'warning'
+            ? 'border-amber-300 bg-amber-50'
+            : 'border-[#E4EAF0] bg-white'
+      }`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[.12em] text-[#4C83B5]">
+              Kuota Izin Bulan Ini
+            </p>
+            <p className="mt-1 text-sm font-bold text-[#123B59]">
+              {leaveUsage.maxDays > 0
+                ? `${leaveUsage.approvedDays + leaveUsage.pendingDays} / ${leaveUsage.maxDays} hari terpakai`
+                : 'Batas izin bulanan sedang nonaktif'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#6F7F8D]">
+              Disetujui {leaveUsage.approvedDays} hari · menunggu {leaveUsage.pendingDays} hari · sisa{' '}
+              {Math.max(0, leaveUsage.maxDays - leaveUsage.approvedDays - leaveUsage.pendingDays)} hari
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('izin')}
+            className="inline-flex items-center gap-1 rounded-xl border border-[#C8DCEB] bg-white px-3 py-2 text-xs font-bold text-[#28618F] transition hover:bg-[#EAF2F8]"
+          >
+            Ajukan Izin <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {leaveUsage.maxDays > 0 && leaveUsage.level === 'exceeded' && (
+          <p className="mt-2 text-[11px] font-semibold text-[#9F2945]">
+            Kuota izin bulan ini sudah terlampaui. Izin biasa akan ditolak; sakit tetap dapat diajukan
+            dengan surat keterangan.
+          </p>
+        )}
+        {leaveUsage.maxDays > 0 && leaveUsage.level === 'warning' && (
+          <p className="mt-2 text-[11px] font-semibold text-amber-700">
+            Anda mendekati batas izin bulan ini. Sisa kuota{' '}
+            {Math.max(0, leaveUsage.maxDays - leaveUsage.approvedDays - leaveUsage.pendingDays)} hari.
+          </p>
+        )}
+      </div>
+
+      {/* Notifications & follow-ups */}
+      {notifications.length > 0 && (
+        <section className="surface rounded-2xl border border-[#E4EAF0] p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="h-5 w-5 text-[#4C83B5]" />
+              <h2 className="text-sm font-bold text-[#123B59]">Notifikasi & Tindak Lanjut</h2>
+            </div>
+            <span className="rounded-full bg-[#EAF2F8] px-2.5 py-1 text-[10px] font-bold text-[#4C83B5]">
+              {notifications.length}
+            </span>
+          </div>
+          <div className="mt-3 divide-y divide-[#E4EAF0]">
+            {notifications.slice(0, 4).map(notification => (
+              <button
+                key={notification.id}
+                type="button"
+                onClick={() => setActiveTab(notification.tab)}
+                className="flex w-full items-start gap-3 py-3 text-left first:pt-0 last:pb-0"
+              >
+                <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                  notification.tone === 'danger'
+                    ? 'bg-[#FCF3F6] text-[#B84469]'
+                    : notification.tone === 'warning'
+                      ? 'bg-amber-50 text-amber-600'
+                      : 'bg-[#EEF5FA] text-[#4C83B5]'
+                }`}>
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-[#123B59]">{notification.title}</span>
+                    <span className="text-[10px] text-[#6F7F8D]">{notification.dateLabel}</span>
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-[#6F7F8D]">
+                    {notification.message}
+                  </span>
+                </span>
+                <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-[#A9C7DE]" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Late Warning Banner — tampil jika belum check-in dan sudah lewat jam masuk */}
-      {isCurrentlyLate && !isCheckedIn && !todayLeave && !isHoliday && (
+      {isCurrentlyLate && !isCheckedIn && !todayFullDayLeave && !isNonWorkingToday && !insideHalfDayRestrictedSession && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div>
@@ -328,6 +743,62 @@ export const TraineeDashboard: React.FC = () => {
         </article>
       </section>
 
+      {/* Status kehadiran bulanan — diagram lingkaran (donut) */}
+      <section className="surface rounded-2xl border border-[#E4EAF0] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold tracking-[.13em] text-[#4C83B5]">
+              AKTIVITAS BULANAN
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-[#123B59]">
+              Status Kehadiran Bulan Ini
+            </h2>
+            <p className="mt-1 text-xs text-[#6F7F8D]">
+              Persentase kehadiran dan distribusi status presensi.
+            </p>
+          </div>
+          <span className="rounded-full bg-[#EAF2F8] px-3 py-1 text-xs font-bold text-[#28618F]">
+            Hadir ({monthlyStats.rate}%)
+          </span>
+        </div>
+
+        <div className="mt-4 flex flex-col items-center gap-5 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] p-5 sm:flex-row sm:justify-between">
+          <DonutChart
+            segments={monthlyStatusSegments}
+            size={180}
+            thickness={22}
+            centerValue={`${monthlyStats.rate}%`}
+            centerLabel="Kehadiran"
+          />
+
+          <div className="w-full space-y-2 sm:max-w-md">
+            {monthlyStatusSegments.map(segment => (
+              <div
+                key={segment.label}
+                className="flex items-center justify-between gap-3 rounded-xl border border-[#E4EAF0] bg-white px-3.5 py-2"
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: segment.color }}
+                  />
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#6F7F8D]">{segment.label}</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-sm font-bold tabular-nums text-[#123B59]">{segment.value}</span>
+                  <span className="block text-[10px] font-semibold text-[#6F7F8D]">
+                    {monthlyStats.totalRecorded > 0
+                      ? Math.round((segment.value / monthlyStats.totalRecorded) * 100)
+                      : 0}
+                    %
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* 2. Middle Section: Today's Status & Today's Activity */}
       <div className="order-1 grid gap-5 sm:order-2 xl:grid-cols-12">
         {/* Left: Presensi Hari Ini (today-status-card) */}
@@ -369,10 +840,11 @@ export const TraineeDashboard: React.FC = () => {
                       </span>
                       <div>
                         <p className="text-xs font-bold text-[#123B59]">
-                          Kehadiran Diverifikasi oleh Mentor
+                          Kehadiran {getVerificationStatusLabel(todayRecord)}
                         </p>
                         <p className="text-[11px] text-[#6F7F8D]">
-                          Divalidasi oleh {todayRecord.verifiedBy || mentorName}
+                          Metode verifikasi: {getVerificationMethodLabel(todayRecord)}
+                          {todayRecord.verifiedBy ? ` · Oleh: ${todayRecord.verifiedBy}` : ''}
                         </p>
                       </div>
                     </>
@@ -416,7 +888,7 @@ export const TraineeDashboard: React.FC = () => {
               </div>
             </div>
 
-            {!isCheckedIn && !todayLeave && !isHoliday && (
+            {!isCheckedIn && !todayFullDayLeave && !isNonWorkingToday && (
               <div className="mt-4">
                 <label htmlFor="attendance-daily-note" className="text-xs font-bold text-[#123B59]">
                   Catatan / Agenda Pelatihan Hari Ini (Opsional)
@@ -436,13 +908,13 @@ export const TraineeDashboard: React.FC = () => {
 
           {/* Big Action Button (Matching style.html) */}
           <div className="mt-5">
-            {!todayLeave && !isHoliday && (
+            {!todayFullDayLeave && !isNonWorkingToday && (
               <fieldset className="mb-3" disabled={isCheckedIn}>
                 <legend className="mb-2 text-xs font-bold text-[#123B59]">Mode kerja hari ini</legend>
-                <div className="grid grid-cols-2 gap-2">
-                  {(['WFO', 'WFH'] as const).map(mode => (
+                <div className={`grid gap-2 ${availableWorkModes.length === 1 ? 'grid-cols-1' : availableWorkModes.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                  {availableWorkModes.map(mode => (
                     <button key={mode} type="button" aria-pressed={(todayRecord?.workMode || workMode) === mode} onClick={() => setWorkMode(mode)} className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${(todayRecord?.workMode || workMode) === mode ? 'border-[#28618F] bg-[#EAF2F8] text-[#28618F]' : 'border-[#E4EAF0] bg-white text-[#6F7F8D]'} disabled:cursor-not-allowed disabled:opacity-70`}>
-                      {mode === 'WFO' ? 'WFO · Kantor Bandung' : 'WFA / WFH · Kerja Fleksibel'}
+                      {mode === 'WFO' ? 'WFO · Kantor' : mode === 'WFH' ? 'WFH · Rumah' : 'WFA · Fleksibel'}
                     </button>
                   ))}
                 </div>
@@ -453,11 +925,15 @@ export const TraineeDashboard: React.FC = () => {
               <span>
                 {isHoliday
                   ? 'Tidak perlu melakukan check-in atau check-out pada hari libur.'
-                  : isCheckedIn
-                  ? 'Check-out: Lokasi GPS tetap direkam tanpa batasan radius kantor (bisa check-out dari mana saja seperti WFA).'
-                  : (todayRecord?.workMode || workMode) === 'WFO'
-                    ? `Check-in WFO: GPS harus berada dalam radius ${settings.officeLocation.radiusMeters} m dari ${settings.officeLocation.name}.`
-                    : 'Mode WFA / WFH: Lokasi GPS tetap direkam, tanpa batas jarak dari kantor.'}
+                  : todaySpecialDay
+                    ? `Tidak perlu melakukan check-in atau check-out pada ${SPECIAL_DAY_LABELS[todaySpecialDay.type].toLowerCase()}${todaySpecialDay.name ? ` (${todaySpecialDay.name})` : ''}.`
+                    : isCheckedIn
+                    ? 'Check-out: Lokasi GPS tetap direkam tanpa batasan radius kantor (bisa check-out dari mana saja seperti WFA).'
+                    : (todayRecord?.workMode || workMode) === 'WFO'
+                      ? `Check-in WFO: GPS harus berada dalam radius ${settings.officeLocation.radiusMeters} m dari ${settings.officeLocation.name}.`
+                      : (todayRecord?.workMode || workMode) === 'WFH'
+                        ? 'Mode WFH: Lokasi GPS tetap direkam, tanpa batas jarak dari kantor.'
+                        : 'Mode WFA: Lokasi GPS tetap direkam, tanpa batas jarak dari kantor.'}
               </span>
             </div>
             {locationError && (
@@ -504,6 +980,21 @@ export const TraineeDashboard: React.FC = () => {
                 <span>Presensi Hari Ini Lengkap ({todayRecord?.checkInTime} - {todayRecord?.checkOutTime} WIB)</span>
               </button>
             )}
+
+            {!isNonWorkingToday && !todayFullDayLeave && (!isCheckedIn || statusText === 'Alpha') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAbsenceReason('');
+                  setAbsenceReportDate(today);
+                  setIsAbsenceReportOpen(true);
+                }}
+                className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-[#E3C4D0] bg-[#FCF3F6] px-5 py-3.5 text-sm font-bold text-[#B84469] transition hover:bg-[#F9E8EF] cursor-pointer"
+              >
+                <Send className="h-4 w-4" />
+                <span>Ajukan Laporan Absensi ke Admin</span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -520,9 +1011,9 @@ export const TraineeDashboard: React.FC = () => {
                 </h2>
               </div>
               <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                isHoliday ? 'bg-slate-100 text-slate-600' : isCheckedOut ? 'bg-[#EAF2F8] text-[#28618F]' : isCheckedIn ? 'bg-[#EEF5FA] text-[#4C83B5]' : 'bg-[#F4F6F8] text-[#6F7F8D]'
+                isNonWorkingToday ? 'bg-slate-100 text-slate-600' : isCheckedOut ? 'bg-[#EAF2F8] text-[#28618F]' : isCheckedIn ? 'bg-[#EEF5FA] text-[#4C83B5]' : 'bg-[#F4F6F8] text-[#6F7F8D]'
               }`}>
-                {isHoliday ? 'Hari Libur' : isCheckedOut ? 'Selesai' : isCheckedIn ? 'Dalam Sesi' : 'Belum Absen'}
+                {isHoliday ? 'Hari Libur' : todaySpecialDay ? SPECIAL_DAY_LABELS[todaySpecialDay.type] : isCheckedOut ? 'Selesai' : isCheckedIn ? 'Dalam Sesi' : 'Belum Absen'}
               </span>
             </div>
 
@@ -544,7 +1035,7 @@ export const TraineeDashboard: React.FC = () => {
                     CHECK-IN
                   </p>
                   <p className="mt-0.5 text-sm font-bold text-[#123B59]">
-                    {todayRecord?.checkInTime ? `${todayRecord.checkInTime} WIB` : isHoliday ? 'Tidak diperlukan' : 'Belum tercatat'}
+                    {todayRecord?.checkInTime ? `${todayRecord.checkInTime} WIB` : isNonWorkingToday ? 'Tidak diperlukan' : 'Belum tercatat'}
                   </p>
                   <p className="mt-0.5 text-xs text-[#6F7F8D]">
                     {todayRecord?.workMode || workMode} · {todayRecord?.notes || settings.officeLocation.name}
@@ -553,6 +1044,23 @@ export const TraineeDashboard: React.FC = () => {
                     <a className="mt-1 inline-flex text-xs font-semibold text-[#28618F] hover:underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${(todayRecord.checkInCoordinates || todayRecord.coordinates)!.lat},${(todayRecord.checkInCoordinates || todayRecord.coordinates)!.lng}`}>
                       Lihat lokasi check-in di Maps
                     </a>
+                  )}
+                  {todayRecord?.photoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRecord(todayRecord)}
+                      className="mt-2 flex items-center gap-2 rounded-xl border border-[#C8DCEB] bg-[#EEF6FB] p-1.5 pr-3 text-left hover:bg-[#EAF2F8] transition cursor-pointer"
+                    >
+                      <img
+                        src={todayRecord.photoUrl}
+                        alt="Bukti foto check-in"
+                        className="h-9 w-9 rounded-lg object-cover border border-[#C8DCEB]"
+                      />
+                      <span className="text-[11px] font-bold text-[#28618F] inline-flex items-center gap-1">
+                        <Camera className="h-3 w-3" />
+                        Lihat Foto Watermark
+                      </span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -571,10 +1079,10 @@ export const TraineeDashboard: React.FC = () => {
                     CHECK-OUT
                   </p>
                   <p className="mt-0.5 text-sm font-bold text-[#123B59]">
-                    {todayRecord?.checkOutTime ? `${todayRecord.checkOutTime} WIB` : isHoliday ? 'Tidak diperlukan' : 'Menunggu check-out'}
+                    {todayRecord?.checkOutTime ? `${todayRecord.checkOutTime} WIB` : isNonWorkingToday ? 'Tidak diperlukan' : 'Menunggu check-out'}
                   </p>
                   <p className="mt-0.5 text-xs text-[#6F7F8D]">
-                    {todayRecord?.checkOutTime ? 'Check-out telah berhasil tercatat.' : isHoliday ? 'Tidak ada check-out pada hari libur.' : 'Lakukan check-out saat aktivitas selesai (lokasi GPS tercatat tanpa batasan radius).'}
+                    {todayRecord?.checkOutTime ? 'Check-out telah berhasil tercatat.' : isNonWorkingToday ? `Tidak ada check-out pada ${todaySpecialDay ? SPECIAL_DAY_LABELS[todaySpecialDay.type].toLowerCase() : 'hari libur'}.` : 'Lakukan check-out saat aktivitas selesai (lokasi GPS tercatat tanpa batasan radius).'}
                   </p>
                   {todayRecord?.checkOutCoordinates && (
                     <a className="mt-1 inline-flex text-xs font-semibold text-[#28618F] hover:underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${todayRecord.checkOutCoordinates.lat},${todayRecord.checkOutCoordinates.lng}`}>
@@ -610,7 +1118,83 @@ export const TraineeDashboard: React.FC = () => {
       </div>
       </div>
 
-      {/* 3. Bottom Section: Mini Calendar & Recent History List */}
+      {/* 3. Agenda Kegiatan Mendatang */}
+      <section className="surface rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold tracking-[.13em] text-[#4C83B5]">
+              AGENDA MENDATANG
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-[#123B59]">
+              Jadwal kegiatan berikutnya
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('jadwal')}
+            className="text-xs font-bold text-[#4C83B5] hover:underline cursor-pointer"
+          >
+            Buka kalender &amp; semua jadwal
+          </button>
+        </div>
+
+        {upcomingSchedules.length === 0 ? (
+          <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] px-4 py-4">
+            <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-[#4C83B5]" />
+            <div>
+              <p className="text-sm font-bold text-[#123B59]">Belum ada agenda mendatang</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#6F7F8D]">
+                Jadwal kegiatan dari admin atau mentor kejuruan akan muncul di bagian ini secara otomatis.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {upcomingSchedules.map(schedule => {
+              const relative = scheduleRelativeLabel(schedule.date, today);
+              return (
+                <button
+                  key={schedule.id}
+                  type="button"
+                  onClick={() => setActiveTab('jadwal')}
+                  className="group flex h-full flex-col rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] p-4 text-left transition hover:border-[#C8DCEB] hover:bg-[#EEF6FB] cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#4C83B5]">
+                      <CalendarClock className="h-3 w-3" />
+                      {formatShortDate(schedule.date)}
+                    </span>
+                    <span className={`text-[10px] font-bold ${relative === 'Hari ini' ? 'text-[#D95B83]' : 'text-[#6F7F8D]'}`}>
+                      {relative || scheduleCategoryLabel[schedule.category] || 'Agenda'}
+                    </span>
+                  </div>
+                  <p className="mt-2.5 line-clamp-2 text-sm font-bold leading-snug text-[#123B59] group-hover:text-[#28618F]">
+                    {schedule.title}
+                  </p>
+                  <div className="mt-2 space-y-1 text-[11px] text-[#6F7F8D]">
+                    <p className="inline-flex items-center gap-1.5">
+                      <Clock className="h-3 w-3 text-[#4C83B5]" />
+                      {schedule.startTime}{schedule.endTime ? `–${schedule.endTime}` : ''} WIB
+                    </p>
+                    {schedule.location && (
+                      <p className="inline-flex items-center gap-1.5">
+                        <MapPin className="h-3 w-3 text-[#4C83B5]" />
+                        <span className="line-clamp-1">{schedule.location}</span>
+                      </p>
+                    )}
+                  </div>
+                  <span className="mt-auto inline-flex items-center gap-1 pt-2 text-[10px] font-bold text-[#4C83B5]">
+                    {scheduleCategoryLabel[schedule.category] || 'Kegiatan'}
+                    <ChevronRight className="h-3 w-3" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Bottom Section: Mini Calendar & Recent History List */}
       <div className="grid gap-5 xl:grid-cols-12">
         {/* Left: Kalender Kehadiran (mini-calendar-card) */}
         <section className="surface rounded-2xl p-5 xl:col-span-7">
@@ -648,23 +1232,37 @@ export const TraineeDashboard: React.FC = () => {
 
               const rec = myRecords.find(r => r.date === item.dateStr);
               const isToday = item.dateStr === today;
-              const isHoliday = isWeekend(item.dateStr);
+              const isWeekendDay = isWeekend(item.dateStr);
+              const specialDay = getSpecialDay(item.dateStr, settings.specialDays);
 
               let cellClass = 'bg-[#F8FAFB] text-[#6F7F8D]';
-              if (rec?.status === 'hadir' || rec?.status === 'terlambat') {
+              let statusLabel = rec ? rec.status : 'Belum ada data';
+              if (specialDay) {
+                if (specialDay.type === 'cuti-bersama') {
+                  cellClass = 'bg-amber-50 text-amber-700';
+                  statusLabel = `Cuti Bersama${specialDay.name ? ` - ${specialDay.name}` : ''}`;
+                } else if (specialDay.type === 'tanpa-kegiatan') {
+                  cellClass = 'bg-indigo-50 text-indigo-700';
+                  statusLabel = `Tanpa Kegiatan${specialDay.name ? ` - ${specialDay.name}` : ''}`;
+                } else {
+                  cellClass = 'bg-slate-100 text-slate-500';
+                  statusLabel = `Libur${specialDay.name ? ` - ${specialDay.name}` : ''}`;
+                }
+              } else if (rec?.status === 'hadir' || rec?.status === 'terlambat') {
                 cellClass = 'bg-[#EAF2F8] text-[#28618F]';
               } else if (rec?.status === 'izin' || rec?.status === 'sakit') {
                 cellClass = 'bg-[#EEF5FA] text-[#4C83B5]';
               } else if (rec?.status === 'alpha') {
                 cellClass = 'bg-[#FCF3F6] text-[#B84469]';
-              } else if (isHoliday) {
+              } else if (isWeekendDay) {
                 cellClass = 'bg-slate-100 text-slate-400';
+                statusLabel = 'Libur akhir pekan';
               }
 
               return (
                 <div
                   key={item.dateStr}
-                  title={`${item.dateStr}: ${isHoliday ? 'Libur akhir pekan' : rec ? rec.status : 'Belum ada data'}`}
+                  title={`${item.dateStr}: ${statusLabel}`}
                   className={`calendar-cell flex items-center justify-center rounded-xl text-xs font-bold transition ${cellClass} ${
                     isToday ? 'today ring-2 ring-[#4C83B5]' : ''
                   }`}
@@ -690,12 +1288,20 @@ export const TraineeDashboard: React.FC = () => {
               <span>Alpha</span>
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#DDE5EB]"></span>
-              <span>Belum ada data</span>
+              <span className="h-2 w-2 rounded-full bg-slate-400"></span>
+              <span>Libur</span>
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-slate-300"></span>
-              <span>Libur (Sabtu/Minggu)</span>
+              <span className="h-2 w-2 rounded-full bg-amber-500"></span>
+              <span>Cuti Bersama</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-indigo-500"></span>
+              <span>Tanpa Kegiatan</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#DDE5EB]"></span>
+              <span>Belum ada data</span>
             </span>
           </div>
         </section>
@@ -746,10 +1352,27 @@ export const TraineeDashboard: React.FC = () => {
                         <p className="mt-0.5 text-xs text-[#6F7F8D]">
                           {rec.checkInTime ? `${rec.checkInTime} WIB` : '-'} &middot; {rec.workMode || 'WFO'} &middot; {rec.notes || 'Lokasi tercatat'}
                         </p>
-                        {(rec.checkInCoordinates || rec.coordinates || rec.checkOutCoordinates) && <div className="mt-1 flex gap-3 text-[10px] font-semibold">
+                        {(rec.checkInCoordinates || rec.coordinates || rec.checkOutCoordinates || rec.photoUrl) && <div className="mt-1 flex flex-wrap gap-3 text-[10px] font-semibold">
                           {(rec.checkInCoordinates || rec.coordinates) && <a className="text-[#28618F] hover:underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${(rec.checkInCoordinates || rec.coordinates)!.lat},${(rec.checkInCoordinates || rec.coordinates)!.lng}`}>Check-in Maps</a>}
                           {rec.checkOutCoordinates && <a className="text-[#28618F] hover:underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${rec.checkOutCoordinates.lat},${rec.checkOutCoordinates.lng}`}>Check-out Maps</a>}
+                          {rec.photoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewRecord(rec)}
+                              className="text-[#4C83B5] hover:underline cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Camera className="h-3 w-3" />
+                              <span>Foto</span>
+                            </button>
+                          )}
                         </div>}
+                        <div className="mt-1 text-[10px] text-[#6F7F8D]">
+                          {rec.verificationStatus === 'verified'
+                            ? <>Metode verifikasi: <span className="font-semibold text-[#123B59]">{getVerificationMethodLabel(rec)}</span>{rec.verifiedBy ? ` · Oleh: ${rec.verifiedBy}` : ''}</>
+                            : rec.verificationStatus === 'rejected'
+                              ? <>Verifikasi ditolak{rec.verifiedBy ? ` · Oleh: ${rec.verifiedBy}` : ''}</>
+                              : 'Menunggu verifikasi'}
+                        </div>
                       </div>
                       <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold capitalize ${badgeStyle}`}>
                         {rec.status}
@@ -771,6 +1394,167 @@ export const TraineeDashboard: React.FC = () => {
           </button>
         </section>
       </div>
+
+      <AttendanceCameraModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        user={currentUser}
+        workMode={workMode}
+        officeLocation={settings.officeLocation}
+        title="Foto Presensi Check-In Peserta"
+        onConfirm={handleConfirmCheckInWithPhoto}
+      />
+
+      <AttendancePhotoPreviewModal
+        record={previewRecord}
+        onClose={() => setPreviewRecord(null)}
+      />
+
+      {isEarlyLeaveModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2F47]/50 p-4"
+          onClick={() => {
+            if (!isSubmittingEarlyLeave && !isLocating) setIsEarlyLeaveModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={event => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold tracking-[.13em] text-[#B45309]">KONFIRMASI PULANG AWAL</p>
+                <h3 className="mt-1 text-lg font-bold text-[#123B59]">Check-out sebelum pukul 15.00</h3>
+                <p className="mt-1 text-xs text-[#6F7F8D]">
+                  Anda akan melakukan check-out sebelum pukul 15.00 WIB. Isi alasan pulang lebih awal sebelum presensi disimpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSubmittingEarlyLeave && !isLocating && setIsEarlyLeaveModalOpen(false)}
+                className="rounded-lg p-1.5 text-[#6F7F8D] hover:bg-[#F4F6F8]"
+                aria-label="Tutup"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#123B59] mb-1.5">Alasan Pulang Lebih Awal</label>
+                <textarea
+                  value={earlyLeaveReason}
+                  onChange={e => setEarlyLeaveReason(e.target.value)}
+                  rows={4}
+                  placeholder="Contoh: Ada keperluan keluarga / sakit / izin khusus dari mentor"
+                  className="w-full rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] px-3 py-2.5 text-sm text-[#123B59] outline-none focus:border-[#4C83B5]"
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEarlyLeaveModalOpen(false)}
+                disabled={isSubmittingEarlyLeave || isLocating}
+                className="rounded-xl border border-[#E4EAF0] px-4 py-2 text-xs font-bold text-[#6F7F8D] hover:bg-[#F8FAFB] disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmEarlyLeave}
+                disabled={isSubmittingEarlyLeave || isLocating}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#B45309] px-4 py-2 text-xs font-bold text-white hover:bg-[#92400E] disabled:opacity-60"
+              >
+                {isSubmittingEarlyLeave || isLocating ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+                Simpan &amp; Check-Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isAbsenceReportOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2F47]/50 p-4"
+          onClick={() => {
+            if (!isSubmittingAbsenceReport) setIsAbsenceReportOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={event => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold tracking-[.13em] text-[#4C83B5]">
+                  LAPORAN ABSENSI
+                </p>
+                <h3 className="mt-1 text-lg font-bold text-[#123B59]">
+                  Ajukan Laporan ke Admin
+                </h3>
+                <p className="mt-1 text-xs text-[#6F7F8D]">
+                  Jelaskan kendala atau kelalaian Anda pada {formatIndonesianDate(absenceReportDate)} agar admin dapat meninjau dan mengoreksi status presensi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAbsenceReportOpen(false)}
+                disabled={isSubmittingAbsenceReport}
+                className="rounded-lg px-2 py-1 text-xs font-bold text-[#6F7F8D] hover:bg-[#F4F6F8] disabled:opacity-50 cursor-pointer"
+                aria-label="Tutup"
+              >
+                ✕
+              </button>
+            </div>
+
+            <label htmlFor="absence-report-date" className="mt-4 block text-xs font-bold text-[#123B59]">
+              Tanggal Absensi
+            </label>
+            <input
+              id="absence-report-date"
+              type="date"
+              value={absenceReportDate}
+              max={today}
+              onChange={event => setAbsenceReportDate(event.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] px-3.5 py-2.5 text-xs text-[#123B59] focus:border-[#4C83B5] focus:outline-none"
+            />
+
+            <label htmlFor="absence-report-reason" className="mt-3 block text-xs font-bold text-[#123B59]">
+              Alasan / Kendala
+            </label>
+            <textarea
+              id="absence-report-reason"
+              value={absenceReason}
+              onChange={event => setAbsenceReason(event.target.value)}
+              rows={4}
+              placeholder="Contoh: Sakit dan tidak sempat check-in, atau kendala jaringan saat presensi."
+              className="mt-1.5 w-full resize-none rounded-xl border border-[#E4EAF0] bg-[#F8FAFB] px-3.5 py-2.5 text-xs text-[#123B59] focus:border-[#4C83B5] focus:outline-none"
+            />
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAbsenceReportOpen(false)}
+                disabled={isSubmittingAbsenceReport}
+                className="rounded-xl border border-[#E4EAF0] bg-white px-4 py-2.5 text-xs font-bold text-[#6F7F8D] hover:bg-[#F8FAFB] disabled:opacity-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitAbsenceReport}
+                disabled={isSubmittingAbsenceReport || !absenceReason.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#123B59] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0D2F47] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{isSubmittingAbsenceReport ? 'Mengirim...' : 'Kirim Laporan'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

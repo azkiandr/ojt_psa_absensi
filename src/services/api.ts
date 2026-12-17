@@ -516,7 +516,7 @@ export const api = {
     });
   },
 
-  async uploadImageToCloudinary(payload: { file: File; folder: string }): Promise<{ success: boolean; url?: string; publicId?: string; message: string }> {
+  async uploadImageToCloudinary(payload: { file: File; folder: string; compress?: boolean }): Promise<{ success: boolean; url?: string; publicId?: string; message: string }> {
     const signedUpload = await this.request<{
       success: boolean;
       cloudName: string;
@@ -530,18 +530,21 @@ export const api = {
     });
 
     // Semua upload gambar dikompresi terpusat supaya hemat bandwidth & storage.
+    // Untuk foto profil (compress: false) dipakai file asli agar kualitas tidak turun.
     let uploadFile = payload.file;
-    try {
-      const isPng = payload.file.type === 'image/png';
-      const compressed = await compressImageFile(payload.file, {
-        mimeType: isPng ? 'image/png' : 'image/jpeg',
-        quality: 0.78,
-        maxDimension: isPng ? 900 : 1600,
-        maxBytes: isPng ? 500 * 1024 : 800 * 1024,
-      });
-      uploadFile = compressed.file;
-    } catch {
-      uploadFile = payload.file;
+    if (payload.compress !== false) {
+      try {
+        const isPng = payload.file.type === 'image/png';
+        const compressed = await compressImageFile(payload.file, {
+          mimeType: isPng ? 'image/png' : 'image/jpeg',
+          quality: 0.78,
+          maxDimension: isPng ? 900 : 1600,
+          maxBytes: isPng ? 500 * 1024 : 800 * 1024,
+        });
+        uploadFile = compressed.file;
+      } catch {
+        uploadFile = payload.file;
+      }
     }
 
     const formData = new FormData();

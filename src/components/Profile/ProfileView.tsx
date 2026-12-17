@@ -106,16 +106,12 @@ export const ProfileView: React.FC = () => {
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setAvatarStatus({ type: 'error', message: 'Ukuran foto profil maksimal 5 MB.' });
-      return;
-    }
-
     try {
       setIsUploadingAvatar(true);
       const uploadResult = await api.uploadImageToCloudinary({
         file,
         folder: 'hadirku/profile',
+        compress: false,
       });
 
       if (!uploadResult.success || !uploadResult.url) {

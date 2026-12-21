@@ -4,7 +4,7 @@
   TraineeHallOfFameEntry, MentorHallOfFameEntry, RewardItem, RewardRedemption, RewardPointBalance,
   InternshipCertificate, Batch, AttendanceRevisionRequest, TraineeReportCard, InboxNotification
 } from '../types';
-import type { CertificateSettings } from '../utils/certificateLayout';
+import type { CertificateSettings, CertificateTemplatePreset } from '../utils/certificateLayout';
 import { compressImageFile } from '../utils/imageCompression';
 
 function resolveApiBaseUrl(): string {
@@ -873,6 +873,41 @@ export const api = {
     return this.request('/api/certificate-settings', {
       method: 'PUT',
       body: JSON.stringify({ settings }),
+    });
+  },
+
+  async getCertificateTemplatePresets(): Promise<{
+    success: boolean;
+    presets: CertificateTemplatePreset[];
+  }> {
+    return this.request('/api/certificate-settings/presets');
+  },
+
+  async createCertificateTemplatePreset(payload: { name: string; settings: CertificateSettings }): Promise<{
+    success: boolean;
+    message: string;
+    preset: CertificateTemplatePreset;
+  }> {
+    return this.request('/api/certificate-settings/presets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCertificateTemplatePreset(id: string, payload: { name: string; settings: CertificateSettings }): Promise<{
+    success: boolean;
+    message: string;
+    preset: CertificateTemplatePreset;
+  }> {
+    return this.request(`/api/certificate-settings/presets/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteCertificateTemplatePreset(id: string): Promise<{ success: boolean; message: string }> {
+    return this.request(`/api/certificate-settings/presets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   },
 

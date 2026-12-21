@@ -705,6 +705,17 @@ export async function initDatabase() {
       updated_at DATETIME NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `,
+    `
+    CREATE TABLE IF NOT EXISTS certificate_template_presets (
+      id VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(120) NOT NULL,
+      settings JSON NOT NULL,
+      created_by VARCHAR(64) NULL,
+      created_at DATETIME NOT NULL,
+      updated_at DATETIME NOT NULL,
+      INDEX idx_certificate_template_presets_updated (updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
   ];
 
   for (const migration of tableMigrations) {

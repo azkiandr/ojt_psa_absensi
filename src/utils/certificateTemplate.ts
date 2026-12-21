@@ -308,8 +308,8 @@ export async function buildCertificatePdf(data: CertificateTemplateData): Promis
     for (let index = 0; index < logos.length; index += 1) {
       const image = await loadImageSource(logos[index].url);
       if (!image) continue;
-      const height = Math.min(partnerBox.size, 18);
-      const width = Math.min((image.width / image.height) * height, slot - 2);
+      const height = partnerBox.size;
+      const width = Math.min((image.width / image.height) * height, Math.max(4, slot - 2));
       doc.addImage(
         image.dataUrl,
         image.format,
@@ -412,11 +412,15 @@ export async function buildCertificatePdf(data: CertificateTemplateData): Promis
   if (dateText) drawAt(dateText, 'date', { weight: 'bold', color: textColor });
   if (dateBox.visible && dateLabelText) drawAt(dateLabelText, 'date', { size: 8, yMm: dateBox.y + 5 });
 
+  // Gambar tanda tangan memakai posisi/ukuran elemen sendiri (signatureImage),
+  // sehingga tidak ikut bawa nama/jabatan (elemen signature).
+  const signatureImageBox = at('signatureImage');
+  if (signer.signatureUrl && signatureImageBox.visible) {
+    await drawImageAt(signer.signatureUrl, 'signatureImage');
+  }
+
   const signatureBox = at('signature');
   if (signatureBox.visible) {
-    if (signer.signatureUrl) {
-      await drawImageAt(signer.signatureUrl, 'signature', Math.min(20, signatureBox.size + 6));
-    }
     const signatureCenter = signatureBox.x + signatureBox.width / 2;
     const halfLine = Math.min(31, signatureBox.width / 2);
     doc.setDrawColor(...primary);

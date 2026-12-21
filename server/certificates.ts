@@ -506,19 +506,25 @@ export async function buildCertificatePdfBytes(data: CertificatePdfData): Promis
   if (dateText) drawAt(dateText, 'date', bold, textColor);
   if (dateBox.visible && dateLabelText) drawAt(dateLabelText, 'date', regular, muted, { size: 8, yMm: dateBox.y + 5 });
 
-  const signatureBox = at('signature');
-  if (signatureBox.visible) {
+  // Gambar tanda tangan memakai posisi/ukuran elemen sendiri (signatureImage),
+  // sehingga tidak ikut bawa nama/jabatan (elemen signature).
+  const signatureImageBox = at('signatureImage');
+  if (signatureImageBox.visible) {
     const signatureImage = await embedImageSource(doc, signer.signatureUrl);
     if (signatureImage) {
-      const height = mm(Math.min(20, signatureBox.size + 6));
+      const height = mm(signatureImageBox.size);
       const width = (signatureImage.width / signatureImage.height) * height;
       page.drawImage(signatureImage, {
-        x: mm(signatureBox.x + signatureBox.width / 2) - width / 2,
-        y: fromTop(signatureBox.y) - height - mm(2),
+        x: mm(signatureImageBox.x + signatureImageBox.width / 2) - width / 2,
+        y: fromTop(signatureImageBox.y) - height,
         width,
         height,
       });
     }
+  }
+
+  const signatureBox = at('signature');
+  if (signatureBox.visible) {
     const halfLine = Math.min(31, signatureBox.width / 2);
     page.drawLine({
       start: { x: mm(signatureBox.x + signatureBox.width / 2 - halfLine), y: fromTop(signatureBox.y - 3) },

@@ -75,6 +75,7 @@ export type CertificateElementKey =
   | 'nim'
   | 'description'
   | 'date'
+  | 'signatureImage'
   | 'signature'
   | 'footer';
 
@@ -134,6 +135,15 @@ export interface CertificateSettings {
   customElements: CertificateCustomElement[];
 }
 
+export interface CertificateTemplatePreset {
+  id: string;
+  name: string;
+  settings: CertificateSettings;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 const box = (
   x: number,
   y: number,
@@ -156,7 +166,10 @@ export const DEFAULT_CERTIFICATE_LAYOUT: CertificateLayout = {
   nim: box(48.5, 114, 200, 10),
   description: box(53.5, 124, 190, 10),
   date: box(98.5, 148, 100, 10.5),
-  signature: box(206, 164, 62, 11),
+  // Gambar tanda tangan dipisah dari nama/jabatan agar bisa digeser mandiri.
+  // signatureImage: gambar TTD (atas), signature: garis + nama/jabatan (bawah).
+  signatureImage: box(206, 147, 62, 17),
+  signature: box(206, 170, 62, 11),
   footer: box(18.5, 194, 260, 7.5),
 };
 
@@ -196,6 +209,21 @@ export const normalizeCertificateLayout = (value: unknown): CertificateLayout =>
       visible: typeof item?.visible === 'boolean' ? item.visible : fallback.visible,
     };
   });
+
+  // Backward compat: layout lama menyimpan signature (gambar+nama) sebagai satu elemen.
+  // Jika signatureImage belum ada, turunkan posisinya dari signature agar tidak menimpa nama.
+  const rawHasSignatureImage = !!(raw as any).signatureImage;
+  if (!rawHasSignatureImage && (raw as any).signature) {
+    const signature = result.signature;
+    result.signatureImage = {
+      x: signature.x,
+      y: Math.max(0, signature.y - Math.min(20, signature.size + 6) - 4),
+      width: signature.width,
+      size: Math.max(8, Math.min(48, signature.size + 6)),
+      visible: signature.visible,
+    };
+  }
+
   return result;
 };
 

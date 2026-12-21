@@ -1,3 +1,4 @@
+﻿import { randomUUID } from 'crypto';
 import { Router, type Response } from 'express';
 import { authenticateToken, authorizeRoles, type AuthenticatedRequest } from './auth.js';
 import { getPool } from './db.js';
@@ -38,6 +39,26 @@ export async function getCertificateSettings(): Promise<CertificateSettings> {
     return DEFAULT_CERTIFICATE_SETTINGS;
   }
 }
+
+const parsePresetSettings = (value: unknown): CertificateSettings => {
+  if (typeof value === 'string') {
+    try {
+      return normalizeCertificateSettings(JSON.parse(value));
+    } catch {
+      return DEFAULT_CERTIFICATE_SETTINGS;
+    }
+  }
+  return normalizeCertificateSettings(value);
+};
+
+const mapPresetRow = (row: any) => ({
+  id: String(row.id),
+  name: String(row.name || ''),
+  settings: parsePresetSettings(row.settings),
+  createdBy: row.created_by ? String(row.created_by) : '',
+  createdAt: row.created_at ? new Date(row.created_at).toISOString() : '',
+  updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : '',
+});
 
 export const certificateSettingsRouter = Router();
 certificateSettingsRouter.use(authenticateToken);
@@ -82,5 +103,77 @@ certificateSettingsRouter.put('/', authorizeRoles('admin'), async (req: Authenti
     return res.json({ success: true, message: 'Konfigurasi sertifikat disimpan.', settings });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: 'Gagal menyimpan konfigurasi sertifikat.', error: error.message });
+  }
+});
+
+certificateSettingsRouter.get('/presets', authorizeRoles('admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [rows] = await getPool().query<any[]>(
+      'SELECT id, name, settings, created_by, created_at, updated_at FROM certificate_template_presets ORDER BY updated_at DESC, created_at DESC'
+    );
+    return res.json({ success: true, presets: rows.map(mapPresetRow) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: 'Gagal memuat template sertifikat.', error: error.message });
+  }
+});
+
+certificateSettingsRouter.post('/presets', authorizeRoles('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ success: false, message: 'Nama template wajib diisi.' });
+  if (name.length > 120) return res.status(400).json({ success: false, message: 'Nama template maksimal 120 karakter.' });
+
+  const settings = normalizeCertificateSettings(req.body?.settings ?? {});
+  const id = randomUUID();
+  try {
+    await getPool().query(
+      `INSERT INTO certificate_template_presets (id, name, settings, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NOW(), NOW())`,
+      [id, name, JSON.stringify(settings), req.user?.id || null]
+    );
+    const [rows] = await getPool().query<any[]>(
+      'SELECT id, name, settings, created_by, created_at, updated_at FROM certificate_template_presets WHERE id = ? LIMIT 1',
+      [id]
+    );
+    return res.status(201).json({ success: true, message: 'Template sertifikat disimpan.', preset: rows[0] ? mapPresetRow(rows[0]) : { id, name, settings } });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: 'Gagal menyimpan template sertifikat.', error: error.message });
+  }
+});
+
+certificateSettingsRouter.put('/presets/:id', authorizeRoles('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id || '').trim();
+  const name = String(req.body?.name || '').trim();
+  if (!id) return res.status(400).json({ success: false, message: 'ID template tidak valid.' });
+  if (!name) return res.status(400).json({ success: false, message: 'Nama template wajib diisi.' });
+  if (name.length > 120) return res.status(400).json({ success: false, message: 'Nama template maksimal 120 karakter.' });
+
+  const settings = normalizeCertificateSettings(req.body?.settings ?? {});
+  try {
+    const [existing] = await getPool().query<any[]>('SELECT id FROM certificate_template_presets WHERE id = ? LIMIT 1', [id]);
+    if (!existing.length) return res.status(404).json({ success: false, message: 'Template sertifikat tidak ditemukan.' });
+
+    await getPool().query(
+      'UPDATE certificate_template_presets SET name = ?, settings = ?, updated_at = NOW() WHERE id = ?',
+      [name, JSON.stringify(settings), id]
+    );
+    const [rows] = await getPool().query<any[]>(
+      'SELECT id, name, settings, created_by, created_at, updated_at FROM certificate_template_presets WHERE id = ? LIMIT 1',
+      [id]
+    );
+    return res.json({ success: true, message: 'Template sertifikat diperbarui.', preset: rows[0] ? mapPresetRow(rows[0]) : null });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: 'Gagal memperbarui template sertifikat.', error: error.message });
+  }
+});
+
+certificateSettingsRouter.delete('/presets/:id', authorizeRoles('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ success: false, message: 'ID template tidak valid.' });
+  try {
+    const [result] = await getPool().query<any>('DELETE FROM certificate_template_presets WHERE id = ?', [id]);
+    if (!result?.affectedRows) return res.status(404).json({ success: false, message: 'Template sertifikat tidak ditemukan.' });
+    return res.json({ success: true, message: 'Template sertifikat dihapus.' });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: 'Gagal menghapus template sertifikat.', error: error.message });
   }
 });

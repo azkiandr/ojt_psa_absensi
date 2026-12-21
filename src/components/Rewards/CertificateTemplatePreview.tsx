@@ -229,6 +229,34 @@ export const CertificateTemplatePreview: React.FC<CertificateTemplatePreviewProp
     window.addEventListener('pointerup', handleUp);
   };
 
+  const startBuiltInResize = (event: React.PointerEvent, key: string) => {
+    if (!editable || !layout || !onResizeElement) return;
+    const start = layout[key as CertificateElementKey];
+    if (!start) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onSelectElement?.(key);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const handleMove = (moveEvent: PointerEvent) => {
+      const dx = ((moveEvent.clientX - originX) / rect.width) * CERTIFICATE_PAGE_WIDTH_MM;
+      const dy = ((moveEvent.clientY - originY) / rect.height) * CERTIFICATE_PAGE_HEIGHT_MM;
+      onResizeElement(
+        key,
+        clamp(Math.round((start.width + dx) * 10) / 10, 10, CERTIFICATE_PAGE_WIDTH_MM),
+        clamp(Math.round((start.size + dy * 0.6) * 10) / 10, 4, 120)
+      );
+    };
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
   const element = (
     key: string,
     content: React.ReactNode,
@@ -240,6 +268,22 @@ export const CertificateTemplatePreview: React.FC<CertificateTemplatePreviewProp
       title={editable ? `Geser: ${key}` : undefined}
     >
       {content}
+      {editable && selectedKey === key && (
+        <span
+          onPointerDown={event => startBuiltInResize(event, key)}
+          style={{
+            position: 'absolute',
+            right: `${mmToCqw(-2)}cqw`,
+            bottom: `${mmToCqw(-2)}cqw`,
+            width: `${mmToCqw(4)}cqw`,
+            height: `${mmToCqw(4)}cqw`,
+            background: '#2563EB',
+            border: '0.2cqw solid white',
+            cursor: 'nwse-resize',
+            zIndex: 5,
+          }}
+        />
+      )}
     </div>
   );
 
@@ -437,7 +481,7 @@ export const CertificateTemplatePreview: React.FC<CertificateTemplatePreviewProp
                   alt={partner.name || `Logo mitra ${index + 1}`}
                   title={partner.name || undefined}
                   style={{
-                    height: `${mmToCqw(Math.min(layout?.partnerLogos.size || 14, 18))}cqw`,
+                    height: `${mmToCqw(layout?.partnerLogos.size || 14)}cqw`,
                     maxWidth: '100%',
                     objectFit: 'contain',
                   }}
@@ -508,20 +552,38 @@ export const CertificateTemplatePreview: React.FC<CertificateTemplatePreviewProp
             </div>
           ))}
 
+          {element('signatureImage', (
+            signerSignatureUrl ? (
+              <img
+                src={signerSignatureUrl}
+                alt="Tanda tangan digital"
+                style={{
+                  height: `${mmToCqw(layout?.signatureImage.size || 17)}cqw`,
+                  maxWidth: '100%',
+                  objectFit: 'contain',
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: '100%',
+                  height: `${mmToCqw(layout?.signatureImage.size || 17)}cqw`,
+                  border: editable ? `${mmToCqw(0.2)}cqw dashed #C8D5DF` : 'none',
+                  borderRadius: '0.3cqw',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#8A97A3',
+                  fontSize: `${ptToCqw(7)}cqw`,
+                }}
+              >
+                {editable ? 'Area tanda tangan' : ''}
+              </div>
+            )
+          ), false)}
+
           {element('signature', (
             <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              {signerSignatureUrl && (
-                <img
-                  src={signerSignatureUrl}
-                  alt="Tanda tangan digital"
-                  style={{
-                    height: `${mmToCqw(Math.min(20, (layout?.signature.size || 11) + 6))}cqw`,
-                    maxWidth: '100%',
-                    objectFit: 'contain',
-                    marginBottom: `${mmToCqw(1)}cqw`,
-                  }}
-                />
-              )}
               <span style={{ display: 'block', width: '100%', borderTop: `${mmToCqw(0.5)}cqw solid ${template.primary}`, marginBottom: `${mmToCqw(1.2)}cqw` }} />
               <div style={{ fontSize: `${ptToCqw(layout?.signature.size || 11)}cqw`, fontWeight: 700, color: template.text }}>
                 {signerName}
